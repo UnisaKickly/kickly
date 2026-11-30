@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kickly/core/errors/app_exception.dart';
 import 'package:kickly/features/partite/data/in_memory_partecipazione_repository.dart';
 import 'package:kickly/features/partite/data/supabase_partecipazione_repository.dart';
 import 'package:kickly/features/partite/domain/partecipazione.dart';
@@ -141,5 +142,69 @@ void main() {
     } finally {
       await server.close();
     }
+  });
+
+  // registraRisposta (KCK-248): invoca la Edge Function `rsvp` e restituisce
+  // l'esito del server; non scrive la tabella `partecipazione` (DG3).
+  group('Supabase registraRisposta', () {
+    /// Esegue registraRisposta contro una Edge Function simulata.
+    Future<String> invoca(
+      int statusCode,
+      Object body, {
+      void Function(HttpRequest request, Map<String, dynamic> corpo)? verifica,
+    }) async {
+      final server = _RestServer();
+      await server.start((request) async {
+        final corpo = jsonDecode(
+          await utf8.decodeStream(request),
+        ) as Map<String, dynamic>;
+        verifica?.call(request, corpo);
+        await server.respond(request, statusCode, body);
+      });
+      try {
+        final repository = SupabasePartecipazioneRepository(
+          SupabaseClient(server.url, 'test-anon-key'),
+        );
+        return await repository.registraRisposta('partita-1', 'conferma');
+      } finally {
+        await server.close();
+      }
+    }
+
+    test('invia partita e risposta alla funzione rsvp', () async {
+      final esito = await invoca(
+        200,
+        {'esito': 'confermata', 'posti_rimasti': 1, 'stato_partita': 'Aperta'},
+        verifica: (request, corpo) {
+          expect(request.method, 'POST');
+          expect(request.uri.path, '/functions/v1/rsvp');
+          expect(corpo, {'partita_id': 'partita-1', 'risposta': 'conferma'});
+        },
+      );
+      expect(esito, 'confermata');
+    });
+
+    test('una risposta 409 restituisce il codice del server', () async {
+      final esito = await invoca(409, {
+        'codice': 'partita_al_completo',
+        'error': 'Partita al completo',
+        'posti_rimasti': 0,
+        'stato_partita': 'Completa',
+      });
+      expect(esito, 'partita_al_completo');
+    });
+
+    test('una risposta 401 diventa un errore di permessi', () async {
+      await expectLater(
+        invoca(401, {
+          'codice': 'non_autenticato',
+          'error': 'utente non autenticato',
+          'posti_rimasti': null,
+        }),
+        throwsA(
+          isA<AppException>().having((e) => e.code, 'code', 'permission'),
+        ),
+      );
+    });
   });
 }

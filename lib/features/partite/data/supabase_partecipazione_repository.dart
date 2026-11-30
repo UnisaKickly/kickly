@@ -2,14 +2,16 @@ import 'dart:async';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/errors/app_exception.dart';
 import '../../../core/persistence/supabase_client_provider.dart';
 import '../domain/partecipazione.dart';
 import '../domain/partecipazione_repository.dart';
 
-/// Implementazione Supabase delle sole operazioni di lettura partecipazioni.
+/// Implementazione Supabase di PartecipazioneRepository.
 ///
 /// Mantiene un canale Realtime per partita e aggiorna la lista con una nuova
-/// lettura REST dopo ogni evento, evitando di affidare l'RSVP al client.
+/// lettura REST dopo ogni evento. L'RSVP non scrive la tabella: invoca la
+/// Edge Function `rsvp`, che decide in modo atomico (DG3).
 class SupabasePartecipazioneRepository implements PartecipazioneRepository {
   /// Crea il repository usando il client Supabase condiviso.
   SupabasePartecipazioneRepository(this._client);
@@ -142,5 +144,42 @@ class SupabasePartecipazioneRepository implements PartecipazioneRepository {
       },
     );
     return controller.stream;
+  }
+
+  @override
+  /// Invoca la Edge Function `rsvp` e restituisce l'esito del server.
+  ///
+  /// Le risposte 404 e 409 della funzione sono esiti applicativi (partita non
+  /// trovata, al completo, non aperta): se ne restituisce il `codice`, cosi'
+  /// il Control decide il messaggio. Gli altri errori diventano AppException.
+  Future<String> registraRisposta(String partitaId, String risposta) async {
+    try {
+      final response = await _client.functions.invoke(
+        'rsvp',
+        body: {'partita_id': partitaId, 'risposta': risposta},
+      );
+      final data = response.data;
+      if (data is Map && data['esito'] is String) {
+        return data['esito'] as String;
+      }
+      throw AppException.unexpected(originalError: data);
+    } on FunctionException catch (error, stackTrace) {
+      final details = error.details;
+      if ((error.status == 404 || error.status == 409) &&
+          details is Map &&
+          details['codice'] is String) {
+        return details['codice'] as String;
+      }
+      // 401: token assente o scaduto, come i rifiuti Auth degli altri metodi.
+      if (error.status == 401) {
+        throw AppException.permission(
+          originalError: error,
+          stackTrace: stackTrace,
+        );
+      }
+      throw translateSupabaseError(error, stackTrace: stackTrace);
+    } catch (error, stackTrace) {
+      throw translateSupabaseError(error, stackTrace: stackTrace);
+    }
   }
 }
