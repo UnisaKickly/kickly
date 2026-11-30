@@ -176,6 +176,30 @@ class SupabaseLegaRepository implements LegaRepository {
     });
   }
 
+  /// Chiama la funzione SQL `membri_lega` (KCK-276).
+  ///
+  /// La funzione e' SECURITY DEFINER per leggere nome e cognome degli altri
+  /// membri oltre la policy `account_select_own`, e restituisce righe solo a
+  /// chi e' membro della lega.
+  @override
+  Future<List<MembroLega>> findMembriConRuolo(String legaId) {
+    return _execute(() async {
+      final rows = await _client.rpc(
+        'membri_lega',
+        params: {'p_lega_id': legaId},
+      );
+      return (rows as List<dynamic>).map<MembroLega>((dynamic riga) {
+        final Map<String, dynamic> row = Map<String, dynamic>.from(riga as Map);
+        return (
+          idGiocatore: row['giocatore_id'] as String,
+          nome: row['nome'] as String,
+          cognome: row['cognome'] as String,
+          amministratore: row['amministratore'] as bool,
+        );
+      }).toList();
+    });
+  }
+
   @override
   Future<List<Lega>> findPubbliche() {
     return _execute(() async {

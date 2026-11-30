@@ -17,13 +17,14 @@
 // GestioneLegaControl.visualizzaLeghe() -> LegaRepository.findByGiocatore()
 // -> LegaRepository.isAmministratore() per ogni lega.
 // Gestione membri (RF_LEG_3, KCK-222), dalla DashboardLega:
-// lista: visualizzaMembri() -> findById() -> findMembri() ->
-// isAmministratore() per ogni membro;
+// lista: visualizzaMembri() -> findById() -> findMembriConRuolo();
 // promozione: promuoviAdAmministratore() -> findById() -> isAmministratore()
-// -> findMembri() -> isAmministratore() del membro -> promuoviAdAdmin();
+// -> findMembriConRuolo() -> promuoviAdAdmin();
 // rimozione: rimuoviMembro() -> findById() -> isAmministratore() ->
-// findMembri() -> isAmministratore() di ogni membro (conteggio degli
-// amministratori) -> LegaRepository.rimuoviMembro().
+// findMembriConRuolo() (anche per contare gli amministratori) ->
+// LegaRepository.rimuoviMembro().
+// findMembriConRuolo legge nome, cognome e ruolo con un'unica query
+// (funzione SQL membri_lega, KCK-276).
 // La validazione dei dati sta qui, non nella GUI ne' nel repository (ticket
 // KCK-242). Nessun import di Flutter o di SDK esterni (DG9).
 import 'dart:math';
@@ -429,26 +430,30 @@ class GestioneLegaControl {
     ];
   }
 
-  /// Restituisce i membri della lega, ciascuno con il suo ruolo (RF_LEG_3).
+  /// Restituisce i membri della lega con nome, cognome e ruolo (RF_LEG_3).
   ///
   /// La lista la vede ogni membro della lega, perche' anche la DashboardLega
   /// dei membri mostra i partecipanti (RF_LEG_4, mock-up UI_LEG_3); chi non e'
   /// membro non vede la lega (D17) e riceve [GestioneMembriNonPermessaException].
-  /// [amministratore] serve alla GUI per il badge ADMIN e per mostrare i
-  /// comandi riservati solo agli amministratori (D13).
+  /// Nome e cognome servono alla card "Membri iscritti" di UI_LEG_3;
+  /// [MembroLega.amministratore] al badge ADMIN e ai comandi riservati agli
+  /// amministratori (D13). I dati arrivano con un'unica lettura del
+  /// repository (KCK-276).
   /// Lancia [LegaNonTrovataException] se la lega non esiste.
-  Future<List<({String idGiocatore, bool amministratore})>> visualizzaMembri({
+  Future<List<MembroLega>> visualizzaMembri({
     required String idLega,
     required String idGiocatore,
   }) async {
     await _trovaLega(idLega);
-    final List<String> membri = await _legaRepository.findMembri(idLega);
-    if (!membri.contains(idGiocatore)) {
+    final List<MembroLega> membri = await _legaRepository.findMembriConRuolo(
+      idLega,
+    );
+    if (!membri.any((MembroLega m) => m.idGiocatore == idGiocatore)) {
       throw GestioneMembriNonPermessaException(
         messaggio: 'Solo i membri della lega ne vedono la lista dei membri',
       );
     }
-    return _conRuolo(idLega, membri);
+    return membri;
   }
 
   /// Promuove un membro della lega ad amministratore (RF_LEG_3, TF_LEG_20).
@@ -464,8 +469,11 @@ class GestioneLegaControl {
     required String idGiocatore,
   }) async {
     await _verificaAmministratore(idLega, idGiocatore);
-    await _verificaMembro(idLega, idMembro);
-    if (await _legaRepository.isAmministratore(idLega, idMembro)) {
+    final (:MembroLega membro, membri: _) = await _verificaMembro(
+      idLega,
+      idMembro,
+    );
+    if (membro.amministratore) {
       return;
     }
     await _legaRepository.promuoviAdAdmin(idLega, idMembro);
@@ -485,14 +493,13 @@ class GestioneLegaControl {
     required String idGiocatore,
   }) async {
     await _verificaAmministratore(idLega, idGiocatore);
-    final List<String> membri = await _verificaMembro(idLega, idMembro);
+    final (:MembroLega membro, :List<MembroLega> membri) =
+        await _verificaMembro(idLega, idMembro);
 
-    final ruoli = await _conRuolo(idLega, membri);
-    final int amministratori = ruoli.where((m) => m.amministratore).length;
-    final bool membroAmministratore = ruoli.any(
-      (m) => m.idGiocatore == idMembro && m.amministratore,
-    );
-    if (membroAmministratore && amministratori <= 1) {
+    final int amministratori = membri
+        .where((MembroLega m) => m.amministratore)
+        .length;
+    if (membro.amministratore && amministratori <= 1) {
       throw UnicoAmministratoreException();
     }
 
@@ -534,29 +541,23 @@ class GestioneLegaControl {
     }
   }
 
-  /// Controlla che [idMembro] sia nella lista dei membri e la restituisce.
-  Future<List<String>> _verificaMembro(String idLega, String idMembro) async {
-    final List<String> membri = await _legaRepository.findMembri(idLega);
-    if (!membri.contains(idMembro)) {
-      throw MembroNonTrovatoException();
-    }
-    return membri;
-  }
-
-  /// Associa a ogni membro il suo ruolo nella lega.
-  Future<List<({String idGiocatore, bool amministratore})>> _conRuolo(
+  /// Cerca [idMembro] tra i membri della lega e restituisce il membro e
+  /// l'intera lista, letta con un'unica chiamata al repository (KCK-276).
+  ///
+  /// Lancia [MembroNonTrovatoException] se non e' membro della lega.
+  Future<({MembroLega membro, List<MembroLega> membri})> _verificaMembro(
     String idLega,
-    List<String> membri,
+    String idMembro,
   ) async {
-    final List<bool> ruoli = await Future.wait(
-      membri.map(
-        (String membro) => _legaRepository.isAmministratore(idLega, membro),
-      ),
+    final List<MembroLega> membri = await _legaRepository.findMembriConRuolo(
+      idLega,
     );
-    return [
-      for (var i = 0; i < membri.length; i++)
-        (idGiocatore: membri[i], amministratore: ruoli[i]),
-    ];
+    for (final MembroLega membro in membri) {
+      if (membro.idGiocatore == idMembro) {
+        return (membro: membro, membri: membri);
+      }
+    }
+    throw MembroNonTrovatoException();
   }
 
   /// Normalizza un nome come l'indice univoco del database (D21).

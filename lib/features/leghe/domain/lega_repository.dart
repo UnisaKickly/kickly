@@ -1,5 +1,18 @@
 import 'lega.dart';
 
+/// Membro di una lega come lo mostra la card "Membri iscritti" (UI_LEG_3).
+///
+/// Contiene solo i dati minimi della lista: id del Giocatore, nome, cognome e
+/// se e' amministratore della lega, nessun altro dato dell'Account (DG4,
+/// KCK-276). E' un record e non una nuova classe del modello: raggruppa dati
+/// di Lega e Giocatore gia' presenti nel class diagram.
+typedef MembroLega = ({
+  String idGiocatore,
+  String nome,
+  String cognome,
+  bool amministratore,
+});
+
 /// Contratto di persistenza per leghe, membri e amministratori.
 ///
 /// La generazione del codice invito e della relativa scadenza appartiene al
@@ -30,6 +43,13 @@ abstract interface class LegaRepository {
   /// una rimozione (RF_LEG_3, KCK-222). Una lega senza membri o inesistente
   /// restituisce una lista vuota.
   Future<List<String>> findMembri(String legaId);
+
+  /// Restituisce i membri della lega con nome, cognome e ruolo, in un'unica
+  /// lettura (KCK-276), ordinati per cognome e nome.
+  ///
+  /// Solo un membro della lega riceve la lista: per chi non e' membro, o per
+  /// una lega inesistente, la lista e' vuota.
+  Future<List<MembroLega>> findMembriConRuolo(String legaId);
 
   /// Restituisce tutte le leghe pubbliche.
   Future<List<Lega>> findPubbliche();

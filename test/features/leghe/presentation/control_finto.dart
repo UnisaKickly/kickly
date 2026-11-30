@@ -10,6 +10,7 @@ import 'package:kickly/core/provider/gestione_lega_provider.dart';
 import 'package:kickly/core/router/app_router.dart';
 import 'package:kickly/features/leghe/domain/gestione_lega_control.dart';
 import 'package:kickly/features/leghe/domain/lega.dart';
+import 'package:kickly/features/leghe/domain/lega_repository.dart';
 
 /// Id fittizio del Giocatore autenticato.
 const String idGiocatoreFinto = '00000000-0000-4000-8000-000000000201';
@@ -141,7 +142,7 @@ class GestioneLegaControlFinto implements GestioneLegaControl {
   // Gestione membri (RF_LEG_3, KCK-222): le schermate di KCK-249 non la
   // usano; le risposte vere arriveranno con la GUI di KCK-228.
   @override
-  Future<List<({String idGiocatore, bool amministratore})>> visualizzaMembri({
+  Future<List<MembroLega>> visualizzaMembri({
     required String idLega,
     required String idGiocatore,
   }) async => [];
