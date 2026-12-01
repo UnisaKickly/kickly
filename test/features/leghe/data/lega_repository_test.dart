@@ -143,7 +143,10 @@ void main() {
   });
 
   test('InMemory uniscitiConCodice rifiuta membri già presenti', () async {
-    final repository = InMemoryLegaRepository();
+    // Orologio fisso: la scadenza di default di lega() e' una data assoluta e
+    // con l'orologio di sistema il test diventa rosso quando passa.
+    final adesso = DateTime.utc(2026, 11, 24, 10);
+    final repository = InMemoryLegaRepository(orologio: () => adesso);
     final created = await repository.createLega(
       lega(codiceInvito: 'ABC23456'),
       'giocatore-1',
