@@ -310,6 +310,64 @@ void main() {
     expect(result, ['giocatore-1', 'giocatore-2']);
   });
 
+  test('findMembriConRuolo restituisce nome, cognome e ruolo', () async {
+    final repository = InMemoryLegaRepository(
+      anagrafica: {
+        'g1': (nome: 'Marco', cognome: 'Verdi'),
+        'g2': (nome: 'Anna', cognome: 'Bianchi'),
+      },
+    );
+    final created = await repository.createLega(lega(), 'g1');
+    await repository.aggiungiMembro(created.id, 'g2');
+
+    expect(await repository.findMembriConRuolo(created.id), [
+      (
+        idGiocatore: 'g2',
+        nome: 'Anna',
+        cognome: 'Bianchi',
+        amministratore: false,
+      ),
+      (
+        idGiocatore: 'g1',
+        nome: 'Marco',
+        cognome: 'Verdi',
+        amministratore: true,
+      ),
+    ]);
+    expect(await repository.findMembriConRuolo('lega-assente'), isEmpty);
+  });
+
+  test('Supabase findMembriConRuolo chiama la RPC membri_lega', () async {
+    var path = '';
+    var body = '';
+    final result = await _withLegaSupabase(
+      (repository) => repository.findMembriConRuolo('lega-1'),
+      (request) async {
+        path = request.uri.path;
+        body = await utf8.decoder.bind(request).join();
+        await _RestServer().respond(request, 200, [
+          {
+            'giocatore_id': 'giocatore-1',
+            'nome': 'Marco',
+            'cognome': 'Verdi',
+            'amministratore': true,
+          },
+        ]);
+      },
+    );
+
+    expect(path, '/rest/v1/rpc/membri_lega');
+    expect(jsonDecode(body), {'p_lega_id': 'lega-1'});
+    expect(result, [
+      (
+        idGiocatore: 'giocatore-1',
+        nome: 'Marco',
+        cognome: 'Verdi',
+        amministratore: true,
+      ),
+    ]);
+  });
+
   test('Supabase isAmministratore legge amministratore_lega', () async {
     var path = '';
     var query = '';

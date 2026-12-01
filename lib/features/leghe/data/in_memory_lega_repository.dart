@@ -10,8 +10,16 @@ class InMemoryLegaRepository implements LegaRepository {
   ///
   /// [orologio] permette di verificare la scadenza degli inviti nei test; se
   /// omesso usa l'orologio di sistema.
-  InMemoryLegaRepository({DateTime Function()? orologio})
-    : _orologio = orologio ?? DateTime.now;
+  ///
+  /// L'anagrafica associa all'id di un Giocatore nome e cognome, che
+  /// [findMembriConRuolo] restituisce come la funzione SQL `membri_lega`; un
+  /// Giocatore assente ha nome e cognome vuoti.
+  InMemoryLegaRepository({
+    DateTime Function()? orologio,
+    this._anagrafica = const {},
+  }) : _orologio = orologio ?? DateTime.now;
+
+  final Map<String, ({String nome, String cognome})> _anagrafica;
 
   final Map<String, Lega> _leghe = {};
   final Map<String, Set<String>> _membri = {};
@@ -148,6 +156,28 @@ class InMemoryLegaRepository implements LegaRepository {
   @override
   Future<List<String>> findMembri(String legaId) async {
     return List<String>.of(_membri[legaId] ?? const <String>{});
+  }
+
+  /// Come la funzione SQL `membri_lega`: senza il JWT non si sa chi chiama,
+  /// quindi qui la lista e' sempre restituita; il filtro sui membri lo
+  /// verificano il Control e i test pgTAP.
+  @override
+  Future<List<MembroLega>> findMembriConRuolo(String legaId) async {
+    final List<MembroLega> membri = [
+      for (final String id in _membri[legaId] ?? const <String>{})
+        (
+          idGiocatore: id,
+          nome: _anagrafica[id]?.nome ?? '',
+          cognome: _anagrafica[id]?.cognome ?? '',
+          amministratore: _amministratori[legaId]?.contains(id) ?? false,
+        ),
+    ];
+    // Stesso ordine della funzione SQL: cognome, poi nome.
+    membri.sort((MembroLega a, MembroLega b) {
+      final int perCognome = a.cognome.compareTo(b.cognome);
+      return perCognome != 0 ? perCognome : a.nome.compareTo(b.nome);
+    });
+    return membri;
   }
 
   @override
