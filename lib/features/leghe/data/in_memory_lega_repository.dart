@@ -16,9 +16,8 @@ class InMemoryLegaRepository implements LegaRepository {
   /// Giocatore assente ha nome e cognome vuoti.
   InMemoryLegaRepository({
     DateTime Function()? orologio,
-    Map<String, ({String nome, String cognome})> anagrafica = const {},
-  }) : _orologio = orologio ?? DateTime.now,
-       _anagrafica = anagrafica;
+    this._anagrafica = const {},
+  }) : _orologio = orologio ?? DateTime.now;
 
   final Map<String, ({String nome, String cognome})> _anagrafica;
 
