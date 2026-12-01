@@ -148,9 +148,9 @@ jobs:
             git diff "origin/$BASE...HEAD" -- pubspec.yaml
           fi
 
-      # Tabella "test frame -> test" nel riepilogo del run (non blocca):
-      # mostra quali frame della category partition non hanno ancora un test.
-      - name: Tracciabilita' test frame
+      # Tabella "test case -> test" nel riepilogo del run (non blocca):
+      # mostra quali test case della TCS non hanno ancora un test.
+      - name: Tracciabilita' test case
         run: bash scripts/tracciabilita.sh >> "$GITHUB_STEP_SUMMARY"
 
   analyze-and-test:

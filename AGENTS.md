@@ -47,8 +47,8 @@ Sempre:
 - lavora nel branch del ticket e dentro l'ambito scritto nel ticket;
 - proponi un piano (file e metodi) e aspetta l'approvazione di chi ha il ticket prima di scrivere codice;
 - se per il flusso non c'e' un sequence diagram, il piano indica l'ordine delle chiamate GUI -> Control -> Repository;
-- un test per ogni test frame (TF) elencato nel ticket, con l'id in minuscolo nel nome del test
-  (`TF_PAR_03` -> `tf_par_03_...`, regole in `docs/test/README.md`);
+- un test per ogni test case (TC) elencato nel ticket, con l'id in minuscolo e il punto sostituito da `_`
+  nel nome del test (`TC_3.2_5` -> `tc_3_2_5_...`, regole in `docs/test/README.md`);
 - l'esito atteso di un test viene dal caso d'uso (`docs/rad/uc`), mai dal comportamento del codice;
 - se il codice richiede di cambiare un modello in `docs/`, aggiornalo nella STESSA PR e dichiaralo nel template.
 
@@ -67,7 +67,7 @@ Mai:
 
 ## Quando un task e' finito
 `dart format .`, `flutter analyze` e `flutter test` passano (e `supabase test db` / `deno test`
-se hai toccato `supabase/`); ogni TF del ticket ha un test; nessun file modificato fuori
+se hai toccato `supabase/`); ogni TC del ticket ha un test; nessun file modificato fuori
 dall'ambito approvato; PR compilata col template (RF/UC, artefatti, tentativi, esito del
 revisore, modifiche ai modelli); chi apre la PR sa spiegare ogni riga.
 
@@ -76,7 +76,7 @@ Su GitHub non ci sono agenti automatici: si usa qualsiasi assistente (Codex, Cla
 locale o collegato a GitHub, sempre su un ticket Jira e su un branch partito da `develop`
 (`<tipo>/KCK-<n>-...`; se il branch lo crea l'IA, il titolo della PR inizia con `KCK-<n>: `).
 Segui SOLO i passi e le verifiche del ticket. Ordine: piano (nessun file modificato) -> piano approvato ->
-implementazione -> verifiche del ticket (se ci sono test frame: un test per ogni TF) -> controlli in locale ->
+implementazione -> verifiche del ticket (se ci sono test case: un test per ogni TC) -> controlli in locale ->
 revisione -> PR verso `develop` con il template. La CI e l'approvazione di un PM valgono per tutti.
 Tester e revisore (`.claude/agents/tester.md`, `revisore.md`): in Claude Code sono agenti; con altre IA
 apri una sessione nuova e dai come prima istruzione il contenuto del file.
@@ -87,7 +87,7 @@ apri una sessione nuova e dai come prima istruzione il contenuto del file.
 - `docs/modelli/class_diagram_sdd.md` class diagram dell'SDD in testo e mappatura sul DB; `docs/modelli/` class diagram, sequence, statechart (PlantUML); `docs/modelli/DECISIONI_RAD.md`
   decisioni sui punti non coperti dal RAD
 - `docs/sdd/design_goals.md` design goal e trade-off; `docs/sdd/*.puml` component e deployment
-- `docs/test/` category partition e test frame
+- `docs/test/` Test Plan (`C12_TP.md`) e Test Case Specification (`C12_TCS.md`): test case `TC_g.f_n`
 - `docs/fonti/` RAD v2.9 e SDD v1.4 originali (PDF; la v1.0 resta come storico): solo se il ticket li cita, altrimenti usa i file in `docs/`.
   Diagrammi e mock-up nei PDF sono immagini: se non riesci a leggerli, chiedi di allegare le pagine
 - `CONTRIBUTING.md` flusso Git/Jira
