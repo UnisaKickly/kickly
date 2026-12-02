@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/persistence/supabase_client_provider.dart';
+import '../domain/partita.dart';
 import '../domain/prenotazione.dart';
 import '../domain/prenotazione_repository.dart';
 
@@ -72,6 +73,29 @@ class SupabasePrenotazioneRepository implements PrenotazioneRepository {
           .eq('campo_id', campoId);
       return rows.map<Prenotazione>(Prenotazione.fromJson).toList();
     });
+  }
+
+  @override
+  /// La ricerca sara' delegata alla RPC `get_slot_occupati` nella PR successiva.
+  Future<List<String>> findSlotOccupati(
+    String campoId,
+    DateTime inizio,
+    DateTime fine,
+  ) {
+    throw UnimplementedError(
+      'Da implementare con RPC get_slot_occupati / crea_partita nella PR successiva',
+    );
+  }
+
+  @override
+  /// La creazione atomica sara' delegata alla RPC `crea_partita` nella PR successiva.
+  Future<({Partita partita, Prenotazione prenotazione})> creaPartitaConSlot(
+    Partita partita,
+    Prenotazione prenotazione,
+  ) {
+    throw UnimplementedError(
+      'Da implementare con RPC get_slot_occupati / crea_partita nella PR successiva',
+    );
   }
 
   @override
