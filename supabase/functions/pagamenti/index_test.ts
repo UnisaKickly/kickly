@@ -236,6 +236,14 @@ function creaAmbiente(opzioni: {
       ambiente.gestori.set(id, idAccount);
       return Promise.resolve();
     },
+    // disponi_accredito (RF_PAG_2): i test di questa azione sono i TC_5.2 di
+    // sistema e di unita' del Test Plan, non test Deno; qui basta che
+    // l'oggetto rispetti l'interfaccia Dipendenze.
+    leggiPrenotazioneAccredito: () => Promise.resolve(null),
+    utentePartecipanteConfermato: () => Promise.resolve(false),
+    tutteLeQuoteVersate: () => Promise.resolve(false),
+    leggiAccreditiPrenotazione: () => Promise.resolve([]),
+    creaTransazioneAccredito: () => Promise.resolve("creata" as const),
   };
   return ambiente;
 }
