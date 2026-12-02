@@ -142,7 +142,11 @@ void main() {
         isA<PasswordDeboleException>().having(
           (errore) => errore.message,
           'message',
-          'La password deve avere almeno 8 caratteri, una lettera e un numero',
+          // Messaggio aggiornato alla regola del Test Plan (KCK-360): la
+          // specifica e' cambiata (D28 ora chiede la maiuscola), non il
+          // comportamento che il test verifica (TF_ACC_04, UC_ACC_1 E2).
+          'La password deve avere almeno 8 caratteri, una maiuscola e un '
+              'numero',
         ),
       ),
     );

@@ -9,12 +9,12 @@
 // - UC_ACC_1 (E1, E2, E3, passi 4-9);
 // - DECISIONI_RAD D16 (messaggio generico del login, Player Card incompleta),
 //   D20 (eta' obbligatoria, 14..120), D28 (password: almeno 8 caratteri, una
-//   lettera e un numero; operazioni registra/salvaRuolo del repository).
+//   maiuscola e un numero; operazioni registra/salvaRuolo del repository).
 //
-// Contrasto noto sulla password: il TP (FP) chiede `^(?=.*[A-Z])(?=.*\d).{8,}$`
-// (maiuscola e numero), D28 chiede "una lettera e un numero". Qui si usano solo
-// password che sono errate (o corrette) con ENTRAMBE le regole; casi come
-// "kickly2026" (valida per D28, non per il TP) sono esclusi di proposito.
+// Regola della password: dal 2/12 (KCK-360) D28 e' allineata al Test Plan (FP),
+// `^(?=.*[A-Z])(?=.*\d).{8,}$`: almeno 8 caratteri, una maiuscola e un numero.
+// Il vecchio contrasto con "una lettera e un numero" non esiste piu': casi come
+// "kickly2026" sono ora rifiutati (li prova validatore_password_test.dart).
 //
 // I nomi dei test non usano gli id tc_*: i test case di riferimento sono
 // citati nei commenti.
@@ -297,7 +297,7 @@ void main() {
     // solo numeri, vuota.
     // Atteso: PasswordDeboleException con il messaggio di D28 (UC_ACC_1 E2),
     // account non creato.
-    test('password debole per TP e D28: rifiutata con messaggio D28', () async {
+    test('password debole: rifiutata con il messaggio di D28 (regola del Test Plan)', () async {
       // La password vuota e' un campo mancante (UC_ACC_1 E2), non debole: la
       // verifica il test della password assente.
       const deboli = ['Kick26', 'Kickly1', 'KickLyKick', '12345678'];
@@ -308,7 +308,7 @@ void main() {
             isA<PasswordDeboleException>().having(
               (e) => e.message,
               'message',
-              'La password deve avere almeno 8 caratteri, una lettera e un '
+              'La password deve avere almeno 8 caratteri, una maiuscola e un '
                   'numero',
             ),
           ),
