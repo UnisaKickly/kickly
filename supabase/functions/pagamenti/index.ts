@@ -12,11 +12,13 @@
 // - `crea_pagamento`: crea la Checkout Session della Quota (RF_PAG_1, UC_PAG_1)
 //   e registra la Transazione `pagamento` in_attesa. Il webhook che la completa
 //   e mette la Quota a `versata` e' KCK-231.
+// - `disponi_accredito`: invia al Gestore il netto della prenotazione (RF_PAG_2).
 
 import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
 import {
   collegaAccountGestore,
   creaSessioneCheckout,
+  disponiTransferAccredito,
   ErroreStripe,
   type Fetch,
   leggiSessioneCheckout,
@@ -63,6 +65,24 @@ export interface TransazioneWebhook {
   id: string;
   stato: string;
   quotaId: string | null;
+}
+
+/** Dati autorevoli di prenotazione e Gestore necessari per l'accredito. */
+export interface DatiPrenotazioneAccredito {
+  id: string;
+  partitaId: string;
+  nettoGestore: unknown;
+  statoPartita: string;
+  organizzatoreId: string;
+  gestoreCampoId: string;
+  idAccountPagamenti: string | null;
+}
+
+/** Accredito gia' registrato per una prenotazione. */
+export interface TransazioneAccredito {
+  id: string;
+  stato: string;
+  riferimentoEsterno: string;
 }
 
 /**
@@ -113,6 +133,24 @@ export interface Dipendenze {
     accountId: string,
     idAccountPagamenti: string,
   ) => Promise<void>;
+  leggiPrenotazioneAccredito: (
+    prenotazioneId: string,
+  ) => Promise<DatiPrenotazioneAccredito | null>;
+  utentePartecipanteConfermato: (
+    partitaId: string,
+    accountId: string,
+  ) => Promise<boolean>;
+  tutteLeQuoteVersate: (partitaId: string) => Promise<boolean>;
+  leggiAccreditiPrenotazione: (
+    prenotazioneId: string,
+  ) => Promise<TransazioneAccredito[]>;
+  creaTransazioneAccredito: (dati: {
+    prenotazioneId: string;
+    gestoreCampoId: string;
+    importo: number;
+    riferimentoEsterno: string;
+    dataEsito: Date;
+  }) => Promise<"creata" | "conflitto">;
 }
 
 /** Evento Stripe ricevuto dal webhook, dopo la verifica della firma. */
@@ -276,6 +314,24 @@ export async function gestisciRichiesta(
         return await creaPagamento(
           accountId,
           corpo.quota_id,
+          configurazione,
+          dipendenze,
+        );
+      case "disponi_accredito":
+        if (
+          typeof corpo.prenotazione_id !== "string" ||
+          !FORMATO_UUID.test(corpo.prenotazione_id)
+        ) {
+          return rispondiErrore(
+            400,
+            "richiesta_non_valida",
+            "prenotazione_id mancante",
+            origine,
+          );
+        }
+        return await disponiAccredito(
+          accountId,
+          corpo.prenotazione_id,
           configurazione,
           dipendenze,
         );
@@ -874,6 +930,122 @@ async function creaPagamento(
 }
 
 /**
+ * Dispone e registra il transfer al Gestore del Campo per RF_PAG_2.
+ *
+ * Verifica sul server che la prenotazione esista, la partita sia Completa, tutte
+ * le quote siano versate e il Gestore abbia un account Stripe collegato. Il
+ * netto viene letto da `prenotazione.netto_gestore`, mai dal client. Una
+ * transazione gia' presente o un conflitto di inserimento impediscono un nuovo
+ * accredito; la chiave Stripe stabile per prenotazione copre richieste ripetute
+ * e concorrenti.
+ */
+async function disponiAccredito(
+  accountId: string,
+  prenotazioneIdRichiesta: string,
+  configurazione: Configurazione,
+  dipendenze: Dipendenze,
+): Promise<Response> {
+  const origine = configurazione.origineConsentita;
+  const prenotazione = await dipendenze.leggiPrenotazioneAccredito(
+    prenotazioneIdRichiesta,
+  );
+  if (prenotazione === null) {
+    return rispondiErrore(
+      404,
+      "prenotazione_non_trovata",
+      "prenotazione non trovata",
+      origine,
+    );
+  }
+
+  // Limita l'accredito agli attori legati alla partita: partecipante confermato,
+  // organizzatore o Gestore proprietario del campo; evita accessi indebiti e
+  // blocca la richiesta prima di controlli economici o chiamate a Stripe.
+  const attoreAutorizzato = accountId === prenotazione.organizzatoreId ||
+    accountId === prenotazione.gestoreCampoId ||
+    await dipendenze.utentePartecipanteConfermato(
+      prenotazione.partitaId,
+      accountId,
+    );
+  if (!attoreAutorizzato) {
+    return rispondiErrore(
+      403,
+      "attore_non_autorizzato",
+      "utente non autorizzato ad avviare l'accredito per la partita",
+      origine,
+    );
+  }
+
+  const accrediti = await dipendenze.leggiAccreditiPrenotazione(
+    prenotazione.id,
+  );
+  if (accrediti.some((transazione) => transazione.stato !== "fallita")) {
+    return rispondiErrore(
+      409,
+      "accredito_gia_disposto",
+      "accredito gia' disposto per la prenotazione",
+      origine,
+    );
+  }
+  if (prenotazione.statoPartita !== "Completa") {
+    return rispondiErrore(
+      409,
+      "partita_non_completa",
+      "la partita non e' nello stato Completa",
+      origine,
+    );
+  }
+  if (!await dipendenze.tutteLeQuoteVersate(prenotazione.partitaId)) {
+    return rispondiErrore(
+      409,
+      "quote_non_versate",
+      "non tutte le quote della partita sono state versate",
+      origine,
+    );
+  }
+  if (!prenotazione.idAccountPagamenti) {
+    return rispondiErrore(
+      409,
+      "gestore_non_collegato",
+      "account di pagamento del Gestore non collegato",
+      origine,
+    );
+  }
+
+  const netto = Number(prenotazione.nettoGestore);
+  if (!Number.isFinite(netto) || netto <= 0) {
+    throw new Error("netto_gestore non valido");
+  }
+  const importoCentesimi = Math.round(netto * 100);
+  const transfer = await disponiTransferAccredito(
+    dipendenze.fetch,
+    configurazione.chiaveSegretaStripe,
+    {
+      importoCentesimi,
+      idAccountPagamenti: prenotazione.idAccountPagamenti,
+      partitaId: prenotazione.partitaId,
+      chiaveIdempotenza: `accredito_${prenotazione.id}`,
+    },
+  );
+  const esito = await dipendenze.creaTransazioneAccredito({
+    prenotazioneId: prenotazione.id,
+    gestoreCampoId: prenotazione.gestoreCampoId,
+    importo: netto,
+    riferimentoEsterno: transfer.id,
+    dataEsito: dipendenze.adesso(),
+  });
+  if (esito === "conflitto") {
+    return rispondiErrore(
+      409,
+      "accredito_gia_disposto",
+      "accredito gia' disposto per la prenotazione",
+      origine,
+    );
+  }
+  return rispondi(200, { esito: "accredito_disposto" }, origine);
+}
+
+/**
  * Legge la sessione di un pagamento in_attesa. Restituisce null se Stripe
  * risponde 404 con `error.code` = `resource_missing`: la sessione non esiste e
  * si tratta come scaduta (decisione dei PM su KCK-225). Ogni altro errore,
@@ -955,6 +1127,8 @@ type CodiceErrore =
   | "non_autenticato"
   | "non_gestore"
   | "quota_non_trovata"
+  | "prenotazione_non_trovata"
+  | "attore_non_autorizzato"
   | "non_iscritto"
   | "partita_non_completa"
   | "termine_scaduto"
@@ -962,6 +1136,9 @@ type CodiceErrore =
   | "quota_rimborsata"
   | "pagamento_in_verifica"
   | "pagamento_in_corso"
+  | "quote_non_versate"
+  | "gestore_non_collegato"
+  | "accredito_gia_disposto"
   | "servizio_pagamento_non_disponibile"
   | "configurazione_non_valida"
   | "errore_interno";
@@ -1181,6 +1358,112 @@ function creaDipendenzeSupabase(): Dipendenze {
         .update({ id_account_pagamenti: idAccountPagamenti })
         .eq("account_id", accountId);
       if (error) throw new Error(`salvaIdAccountPagamenti: ${error.code}`);
+    },
+
+    /**
+     * Legge prenotazione, partita e campo per usare i dati autorevoli
+     * necessari all'accredito e verificare chi è autorizzato.
+     */
+    async leggiPrenotazioneAccredito(prenotazioneId) {
+      const { data, error } = await db
+        .from("prenotazione")
+        .select(
+          "id, partita_id, netto_gestore, " +
+            "campo!inner(gestore_campo_id, gestore_campo!inner(id_account_pagamenti)), " +
+            "partita!inner(stato, giocatore_id)",
+        )
+        .eq("id", prenotazioneId)
+        .maybeSingle();
+      if (error) throw new Error(`leggiPrenotazioneAccredito: ${error.code}`);
+      if (!data) return null;
+      const riga = data as unknown as {
+        id: string;
+        partita_id: string;
+        netto_gestore: unknown;
+        campo: {
+          gestore_campo_id: string;
+          gestore_campo: { id_account_pagamenti: string | null };
+        };
+        partita: { stato: string; giocatore_id: string };
+      };
+      return {
+        id: riga.id,
+        partitaId: riga.partita_id,
+        nettoGestore: riga.netto_gestore,
+        statoPartita: riga.partita.stato,
+        organizzatoreId: riga.partita.giocatore_id,
+        gestoreCampoId: riga.campo.gestore_campo_id,
+        idAccountPagamenti: riga.campo.gestore_campo.id_account_pagamenti,
+      };
+    },
+
+    /**
+     * Verifica che l'utente abbia una partecipazione confermata alla partita,
+     * così solo un partecipante effettivo può richiedere l'accredito.
+     */
+    async utentePartecipanteConfermato(partitaId, accountId) {
+      const { data, error } = await db
+        .from("partecipazione")
+        .select("giocatore_id")
+        .eq("partita_id", partitaId)
+        .eq("giocatore_id", accountId)
+        .eq("risposta_stato", "confermata")
+        .maybeSingle();
+      if (error) {
+        throw new Error(`utentePartecipanteConfermato: ${error.code}`);
+      }
+      return data !== null;
+    },
+
+    /**
+     * Controlla che esistano quote e che siano tutte versate, evitando
+     * l'accredito prima del completamento dei pagamenti della partita.
+     */
+    async tutteLeQuoteVersate(partitaId) {
+      const { data, error } = await db
+        .from("quota")
+        .select("id, stato_versamento, partecipazione!inner(partita_id)")
+        .eq("partecipazione.partita_id", partitaId);
+      if (error) throw new Error(`tutteLeQuoteVersate: ${error.code}`);
+      return data.length > 0 &&
+        data.every((quota) => quota.stato_versamento === "versata");
+    },
+
+    /**
+     * Legge gli accrediti già registrati per la prenotazione per impedire
+     * che una nuova richiesta disponga un transfer duplicato.
+     */
+    async leggiAccreditiPrenotazione(prenotazioneId) {
+      const { data, error } = await db
+        .from("transazione")
+        .select("id, stato, riferimento_esterno")
+        .eq("prenotazione_id", prenotazioneId)
+        .eq("tipo", "accredito");
+      if (error) throw new Error(`leggiAccreditiPrenotazione: ${error.code}`);
+      return data.map((transazione) => ({
+        id: transazione.id as string,
+        stato: transazione.stato as string,
+        riferimentoEsterno: transazione.riferimento_esterno as string,
+      }));
+    },
+
+    /**
+     * Registra l'esito del transfer nel database e segnala i conflitti
+     * univoci per non registrare due volte lo stesso accredito.
+     */
+    async creaTransazioneAccredito(dati) {
+      const { error } = await db.from("transazione").insert({
+        prenotazione_id: dati.prenotazioneId,
+        gestore_campo_id: dati.gestoreCampoId,
+        tipo: "accredito",
+        importo: dati.importo,
+        stato: "completata",
+        riferimento_esterno: dati.riferimentoEsterno,
+        data_esito: dati.dataEsito.toISOString(),
+      });
+      if (error?.code === "23505") return "conflitto";
+      if (error) throw new Error(`creaTransazioneAccredito: ${error.code}`);
+      return "creata";
     },
   };
 }
