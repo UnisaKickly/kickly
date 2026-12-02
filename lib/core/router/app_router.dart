@@ -9,7 +9,9 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app.dart';
+import '../../features/leghe/domain/gestione_lega_control.dart';
 import '../../features/leghe/domain/lega.dart';
+import '../../features/leghe/presentation/form_adesione_lega.dart';
 import '../../features/leghe/presentation/form_lega.dart';
 import '../../features/leghe/presentation/vista_leghe.dart';
 import '../../features/utenza/domain/registrazione_control.dart';
@@ -67,7 +69,10 @@ class AppRouter {
            final bool nellaZonaAutenticata =
                state.matchedLocation == '/dashboard' ||
                state.matchedLocation == '/impostazioni-account' ||
-               state.matchedLocation.startsWith('/leghe');
+               state.matchedLocation.startsWith('/leghe') ||
+               // Link d'invito (KCK-312): per unirsi serve un Giocatore
+               // autenticato; senza sessione si torna all'inizio.
+               state.matchedLocation.startsWith('/lega/invito/');
            // Schermata iniziale e login non servono a chi e' gia' autenticato:
            // dopo il login (RF_ACC_3, UI_7 -> Dashboard) si va alla dashboard.
            // La registrazione e' esclusa perche' dopo di essa l'onboarding di
@@ -164,6 +169,25 @@ class AppRouter {
              path: '/leghe/nuova',
              builder: (BuildContext context, GoRouterState state) =>
                  const FormLega(),
+           ),
+           // Adesione con codice (KCK-312, UI_LEG_4): come `/leghe/nuova`
+           // sta prima di `/leghe/:id`.
+           GoRoute(
+             path: '/leghe/unisciti',
+             builder: (BuildContext context, GoRouterState state) =>
+                 const FormAdesioneLega(),
+           ),
+           // Adesione dal link d'invito (KCK-312): il link condiviso da
+           // GestioneLegaControl e' `<indirizzoBaseInvito>#/lega/invito/
+           // <codice>`; si ricostruisce e si passa intero al Control, che lo
+           // valida (uniscitiConLink).
+           GoRoute(
+             path: '/lega/invito/:codice',
+             builder: (BuildContext context, GoRouterState state) =>
+                 FormAdesioneLega(
+                   linkInvito: '$indirizzoBaseInvito#${state.uri}',
+                   codiceDaLink: state.pathParameters['codice'],
+                 ),
            ),
            GoRoute(
              path: '/leghe/:id',
