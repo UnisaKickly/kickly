@@ -9,12 +9,12 @@
 // (una sola operazione atomica che crea Partita e Prenotazione, decisione C
 // di KCK-313) -> esito alla GUI.
 //
-// KCK-313 fase 1: ci sono la validazione dei parametri e calcolaQuota.
-// verificaSlot, getTariffa e finalizzaCreazione si collegano in fase 2, quando
-// PrenotazioneRepository avra' findSlotOccupati e creaPartitaConSlot.
+// La Partecipazione dell'Organizzatore e la commissione non le crea questo
+// Control: le fanno i trigger del database (decisioni dei PM su KCK-313, D25).
 import '../../../core/errors/app_exception.dart';
 import '../../strutture/domain/gestione_campi_control.dart';
 import 'partita.dart';
+import 'prenotazione.dart';
 import 'prenotazione_control.dart';
 
 /// Parametri della partita mancanti o non validi (DECISIONI_RAD D7).
@@ -87,14 +87,71 @@ class GestionePartitaControl {
     required String privacy,
     String? legaId,
   }) async {
-    _validaParametri(
+    final parametri = _validaParametri(
       dataOra: dataOra,
       campoId: campoId,
       tipologia: tipologia,
       numPartecipantiRichiesti: numPartecipantiRichiesti,
     );
-    // TODO(KCK-313 fase 2): verificaSlot -> getTariffa -> calcolaQuota.
-    throw UnimplementedError('KCK-313 fase 2: verifica dello slot e tariffa');
+    await prenotazioneControl.verificaSlot(
+      parametri.campoId,
+      parametri.dataOra,
+    );
+    final tariffaOraria = await gestioneCampiControl.getTariffa(
+      parametri.campoId,
+    );
+    if (tariffaOraria == null) {
+      // Il campo e' stato rimosso dopo la scelta nel form.
+      throw ParametriPartitaNonValidiException(
+        campo: ParametriPartitaNonValidiException.campoCampo,
+        message: "Il campo selezionato non e' piu' disponibile",
+      );
+    }
+    return (
+      tariffaOraria: tariffaOraria,
+      quotaIndividuale: calcolaQuota(
+        tariffaOraria,
+        parametri.numPartecipantiRichiesti,
+      ),
+    );
+  }
+
+  /// Crea la partita con stato "Aperta" e ne prenota lo slot (UC_PAR_1
+  /// passi 4-5), dopo la conferma del riepilogo.
+  ///
+  /// Rivalida i parametri senza chiamare i repository (il tempo puo' essere
+  /// passato dal riepilogo) e chiama PrenotazioneControl.prenotaSlot, che
+  /// crea Partita e Prenotazione con una sola operazione atomica (decisione
+  /// C). [giocatoreId] e' l'Organizzatore; la tipologia si salva nel formato
+  /// del database ("5vs5" -> "5v5"). Restituisce le righe salvate, con id e
+  /// importi assegnati dal database. Errori: quelli della validazione e di
+  /// prenotaSlot (slot preso nel frattempo, rete).
+  Future<({Partita partita, Prenotazione prenotazione})> finalizzaCreazione({
+    required DateTime? dataOra,
+    required String? campoId,
+    required String? tipologia,
+    required int? numPartecipantiRichiesti,
+    required String privacy,
+    String? legaId,
+    required String giocatoreId,
+  }) async {
+    final parametri = _validaParametri(
+      dataOra: dataOra,
+      campoId: campoId,
+      tipologia: tipologia,
+      numPartecipantiRichiesti: numPartecipantiRichiesti,
+    );
+    final partita = Partita(
+      id: '',
+      giocatoreId: giocatoreId,
+      legaId: legaId,
+      dataOra: parametri.dataOra,
+      tipologia: parametri.tipologia,
+      privacy: privacy,
+      numPartecipantiRichiesti: parametri.numPartecipantiRichiesti,
+      stato: StatoPartita.aperta,
+    );
+    return prenotazioneControl.prenotaSlot(partita, parametri.campoId);
   }
 
   /// Quota individuale: tariffa oraria x durata dello slot, divisa per i
@@ -121,7 +178,15 @@ class GestionePartitaControl {
 
   /// Controlla i parametri obbligatori nell'ordine del form; al primo errore
   /// lancia [ParametriPartitaNonValidiException] con il campo da correggere.
-  void _validaParametri({
+  /// Restituisce i parametri validati, con la tipologia nel formato del
+  /// database.
+  ({
+    DateTime dataOra,
+    String campoId,
+    String tipologia,
+    int numPartecipantiRichiesti,
+  })
+  _validaParametri({
     required DateTime? dataOra,
     required String? campoId,
     required String? tipologia,
@@ -182,6 +247,12 @@ class GestionePartitaControl {
             '$numMassimoPartecipanti per il ${_tipologiaPerUtente(tipologiaDb)}.',
       );
     }
+    return (
+      dataOra: dataOra,
+      campoId: campoId,
+      tipologia: tipologiaDb,
+      numPartecipantiRichiesti: numero,
+    );
   }
 
   /// Converte la tipologia della GUI ("5vs5", come nei casi d'uso) nel valore

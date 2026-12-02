@@ -8,12 +8,17 @@
 // da D7 e D25 di DECISIONI_RAD.md e dalle decisioni dei PM su KCK-313, non
 // dal codice.
 //
-// Fase 1: TC_3.1_1..5 con le loro varianti e le varianti di calcolaQuota di
-// TC_3.1_8. I Repository sono mock mocktail (nessun accesso a DB o Supabase);
-// i Control sono reali. Le date sono LOCALI, come le inserisce l'utente, e
-// l'orologio e' fisso: i test passano con qualsiasi fuso orario.
+// TC_3.1_1..5 si fermano alla validazione dei parametri; TC_3.1_6..9
+// percorrono l'intero flusso richiediRiepilogo -> finalizzaCreazione. I
+// Repository sono mock mocktail (nessun accesso a DB o
+// Supabase); i Control sono reali. Le date sono LOCALI, come le inserisce
+// l'utente, e l'orologio e' fisso: i test passano con qualsiasi fuso orario.
+// Intervalli e limiti UTC attesi si calcolano da date locali con .toUtc().
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kickly/core/errors/app_exception.dart';
 import 'package:kickly/features/partite/domain/gestione_partita_control.dart';
+import 'package:kickly/features/partite/domain/partita.dart';
+import 'package:kickly/features/partite/domain/prenotazione.dart';
 import 'package:kickly/features/partite/domain/prenotazione_control.dart';
 import 'package:kickly/features/partite/domain/prenotazione_repository.dart';
 import 'package:kickly/features/strutture/domain/campo_repository.dart';
@@ -262,6 +267,417 @@ void main() {
       // (70 / 12 = 5,8333...).
       // Esito atteso: quota individuale 5,84 €.
       expect(control.calcolaQuota(70.0, 12), 5.84);
+    });
+  });
+
+  // ---------------------------------------------------------------------
+  // Flusso completo: verifica dello slot e creazione atomica.
+  // ---------------------------------------------------------------------
+
+  // Organizzatore fittizio.
+  const organizzatoreId = '3c9e5f10-0000-4000-8000-000000000001';
+  // Lega "Amici del Calcetto" della TCS (id fittizio).
+  const legaAmiciDelCalcetto = '3c9e5f10-0000-4000-8000-0000000000c1';
+  // Orari del Campo Milone Sarno (formato della decisione G).
+  const orariMiloneSarno = 'lun-dom 09:00-23:00';
+
+  /// Scrive come 'AAAA-MM-GGTHH:MM' l'istante UTC di una data LOCALE.
+  String utc(DateTime locale) {
+    final u = locale.toUtc();
+    String due(int n) => n.toString().padLeft(2, '0');
+    return '${u.year}-${due(u.month)}-${due(u.day)}T${due(u.hour)}:'
+        '${due(u.minute)}';
+  }
+
+  /// Intervallo UTC atteso per lo slot di un'ora che inizia a [locale].
+  String intervallo(DateTime locale) {
+    return '${utc(locale)}/${utc(locale.add(const Duration(hours: 1)))}';
+  }
+
+  /// Righe "salvate" che il repository restituisce, con id e importi del
+  /// database (trigger di D25: 60,00 € per 1 ora, 10 partecipanti).
+  ({Partita partita, Prenotazione prenotazione}) salvate(
+    Partita partita,
+    Prenotazione prenotazione,
+  ) {
+    return (
+      partita: Partita(
+        id: 'partita-salvata',
+        giocatoreId: partita.giocatoreId,
+        legaId: partita.legaId,
+        dataOra: partita.dataOra,
+        tipologia: partita.tipologia,
+        privacy: partita.privacy,
+        numPartecipantiRichiesti: partita.numPartecipantiRichiesti,
+        stato: partita.stato,
+      ),
+      prenotazione: Prenotazione(
+        id: 'prenotazione-salvata',
+        partitaId: 'partita-salvata',
+        campoId: prenotazione.campoId,
+        intervallo: prenotazione.intervallo,
+        statoBlocco: prenotazione.statoBlocco,
+        scadenzaBlocco: partita.dataOra.subtract(const Duration(hours: 24)),
+        costoConcordato: 60,
+        quotaIndividuale: 6,
+        commissione: 3,
+        nettoGestore: 57,
+      ),
+    );
+  }
+
+  group('flusso completo con verifica dello slot', () {
+    setUpAll(() {
+      registerFallbackValue(
+        Partita(
+          id: '',
+          giocatoreId: '',
+          dataOra: DateTime(2026),
+          tipologia: '',
+          privacy: '',
+          numPartecipantiRichiesti: 0,
+          stato: '',
+        ),
+      );
+      registerFallbackValue(
+        const Prenotazione(
+          id: '',
+          partitaId: '',
+          campoId: '',
+          intervallo: '',
+          statoBlocco: '',
+          costoConcordato: 0,
+          quotaIndividuale: 0,
+          commissione: 0,
+          nettoGestore: 0,
+        ),
+      );
+    });
+
+    setUp(() {
+      // Stesso Control del setUp principale, ma anche PrenotazioneControl
+      // ha l'orologio fisso (filtra gli slot alternativi troppo vicini).
+      final gestioneCampiControl = GestioneCampiControl(
+        campoRepository: campoRepository,
+      );
+      control = GestionePartitaControl(
+        prenotazioneControl: PrenotazioneControl(
+          prenotazioneRepository: prenotazioneRepository,
+          gestioneCampiControl: gestioneCampiControl,
+          orologio: () => adesso,
+        ),
+        gestioneCampiControl: gestioneCampiControl,
+        orologio: () => adesso,
+      );
+      when(() => campoRepository.getDisponibilita(campoMiloneSarno))
+          .thenAnswer((_) async => orariMiloneSarno);
+      when(() => campoRepository.getTariffa(campoMiloneSarno))
+          .thenAnswer((_) async => 60.0);
+      when(() => prenotazioneRepository.findSlotOccupati(any(), any(), any()))
+          .thenAnswer((_) async => []);
+      when(() => prenotazioneRepository.creaPartitaConSlot(any(), any()))
+          .thenAnswer(
+            (invocation) async => salvate(
+              invocation.positionalArguments[0] as Partita,
+              invocation.positionalArguments[1] as Prenotazione,
+            ),
+          );
+    });
+
+    /// Conferma la creazione con gli input della TCS (5vs5, 10, Pubblica
+    /// salvo diversa indicazione).
+    Future<({Partita partita, Prenotazione prenotazione})> finalizza({
+      required DateTime dataOra,
+      String privacy = 'pubblica',
+      String? legaId,
+    }) {
+      return control.finalizzaCreazione(
+        dataOra: dataOra,
+        campoId: campoMiloneSarno,
+        tipologia: '5vs5',
+        numPartecipantiRichiesti: 10,
+        privacy: privacy,
+        legaId: legaId,
+        giocatoreId: organizzatoreId,
+      );
+    }
+
+    group('TC_3.1_6 slot non disponibile (DC2)', () {
+      test('tc_3_1_6_slotOccupato_nonCreaEProponeAlternative', () async {
+        // Preparazione: Giocatore sul form, connessione attiva; lo slot delle
+        // 20:00 del 15/12/2026 al Campo Milone Sarno e' gia' prenotato.
+        // Input: 15/12/2026 20:00, Campo Milone Sarno, 5vs5, 10, Pubblica.
+        // Esito atteso (TCS, UC_PAR_1 A1): errato; la partita non viene
+        // creata, l'utente e' avvisato che la fascia e' occupata e riceve
+        // orari alternativi (decisione G: fino a 3, i piu' vicini, a parita'
+        // il piu' presto, passo di 30 minuti).
+        final chiesto = DateTime(2026, 12, 15, 20);
+        when(() => prenotazioneRepository.findSlotOccupati(any(), any(), any()))
+            .thenAnswer((_) async => [intervallo(chiesto)]);
+
+        await expectLater(
+          richiedi(dataOra: chiesto),
+          throwsA(
+            isA<SlotNonDisponibileException>().having(
+              (e) => e.slotAlternativi,
+              'slotAlternativi',
+              [
+                DateTime(2026, 12, 15, 19),
+                DateTime(2026, 12, 15, 21),
+                DateTime(2026, 12, 15, 18, 30),
+              ],
+            ),
+          ),
+        );
+        verify(
+          () => prenotazioneRepository.findSlotOccupati(
+            campoMiloneSarno,
+            DateTime(2026, 12, 15).toUtc(),
+            DateTime(2026, 12, 16).toUtc(),
+          ),
+        ).called(1);
+        verifyNever(() => campoRepository.getTariffa(any()));
+        verifyNever(
+          () => prenotazioneRepository.creaPartitaConSlot(any(), any()),
+        );
+      });
+
+      test('tc_3_1_6_campoNonPiuDisponibile_nonMostraRiepilogo', () async {
+        // Variante di TC_3.1_6, scelta DC2 "struttura non disponibile" del
+        // Test Plan: il campo non c'e' piu' quando si legge la tariffa.
+        // Esito atteso (decisione dei PM): errore sul campo "campo" con il
+        // messaggio "Il campo selezionato non e' piu' disponibile"; nessuna
+        // partita creata.
+        when(() => campoRepository.getTariffa(campoMiloneSarno))
+            .thenAnswer((_) async => null);
+
+        await expectLater(
+          richiedi(),
+          throwsA(
+            isA<ParametriPartitaNonValidiException>()
+                .having(
+                  (e) => e.campo,
+                  'campo',
+                  ParametriPartitaNonValidiException.campoCampo,
+                )
+                .having(
+                  (e) => e.message,
+                  'message',
+                  "Il campo selezionato non e' piu' disponibile",
+                ),
+          ),
+        );
+        verifyNever(
+          () => prenotazioneRepository.creaPartitaConSlot(any(), any()),
+        );
+      });
+    });
+
+    group('TC_3.1_7 errore di connessione alla conferma (CN2)', () {
+      test('tc_3_1_7_erroreConnessione_nonRegistraEInvitaARiprovare', () async {
+        // Preparazione: parametri validi su uno slot libero, riepilogo
+        // mostrato; prima della conferma la rete verso il server cade.
+        // Input: 15/12/2026 20:00, Campo Milone Sarno, 5vs5, 10, Pubblica.
+        // Esito atteso (TCS, UC_PAR_1 E1): errato; l'evento non e'
+        // registrato e lo slot non e' bloccato (una sola operazione atomica,
+        // fallita), notifica che invita a riprovare.
+        final erroreRete = AppException.network();
+        when(() => prenotazioneRepository.creaPartitaConSlot(any(), any()))
+            .thenThrow(erroreRete);
+
+        await expectLater(
+          finalizza(dataOra: DateTime(2026, 12, 15, 20)),
+          throwsA(
+            isA<CreazionePartitaNonRiuscitaException>()
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Impossibile contattare il server. Riprova.',
+                )
+                .having(
+                  (e) => e.originalError,
+                  'originalError',
+                  same(erroreRete),
+                ),
+          ),
+        );
+        verify(() => prenotazioneRepository.creaPartitaConSlot(any(), any()))
+            .called(1);
+        verifyNoMoreInteractions(prenotazioneRepository);
+        verifyZeroInteractions(campoRepository);
+      });
+    });
+
+    group('TC_3.1_8 creazione di una partita pubblica (caso corretto)', () {
+      test('tc_3_1_8_partitaPubblica_creataApertaConSlotPrenotato', () async {
+        // Preparazione: Giocatore sul form, connessione attiva; lo slot delle
+        // 20:00 del 15/12/2026 al Campo Milone Sarno (60,00 €) e' libero.
+        // Input: 15/12/2026 20:00, Campo Milone Sarno, 5vs5, 10, Pubblica.
+        // Esito atteso (TCS): corretto; il riepilogo mostra la quota di
+        // 6,00 €; dopo la conferma la partita e' creata con stato "Aperta",
+        // l'utente e' l'Organizzatore e lo slot e' prenotato nel calendario
+        // del campo.
+        final dataOra = DateTime(2026, 12, 15, 20);
+
+        final mostrato = await control.richiediRiepilogo(
+          dataOra: dataOra,
+          campoId: campoMiloneSarno,
+          tipologia: '5vs5',
+          numPartecipantiRichiesti: 10,
+          privacy: 'pubblica',
+        );
+        expect(mostrato.tariffaOraria, 60.0);
+        expect(mostrato.quotaIndividuale, 6.00);
+
+        final esito = await finalizza(dataOra: dataOra);
+
+        final argomenti = verify(
+          () => prenotazioneRepository.creaPartitaConSlot(
+            captureAny(),
+            captureAny(),
+          ),
+        ).captured;
+        expect(argomenti, hasLength(2));
+        final partita = argomenti[0] as Partita;
+        final prenotazione = argomenti[1] as Prenotazione;
+        // Stato della Partita passata al repository.
+        expect(partita.stato, StatoPartita.aperta);
+        expect(partita.giocatoreId, organizzatoreId);
+        expect(partita.dataOra, dataOra);
+        expect(partita.tipologia, TipologiaPartita.cinqueVsCinque);
+        expect(partita.privacy, PrivacyPartita.pubblica);
+        expect(partita.legaId, isNull);
+        expect(partita.numPartecipantiRichiesti, 10);
+        // Stato della Prenotazione passata al repository.
+        expect(prenotazione.campoId, campoMiloneSarno);
+        expect(prenotazione.intervallo, intervallo(dataOra));
+        expect(prenotazione.statoBlocco, StatoBlocco.bloccato);
+        // Il Control restituisce le righe salvate dal database.
+        expect(esito.partita.id, 'partita-salvata');
+        expect(esito.prenotazione.partitaId, 'partita-salvata');
+        expect(esito.prenotazione.quotaIndividuale, 6.00);
+      });
+    });
+
+    group(
+      'TC_3.1_9 creazione di una partita privata di lega (caso corretto)',
+      () {
+        test('tc_3_1_9_partitaPrivataDiLega_creataApertaNonPubblica', () async {
+          // Preparazione: Giocatore membro della lega "Amici del Calcetto" sul
+          // form, connessione attiva; lo slot delle 20:00 del 16/12/2026 al
+          // Campo Milone Sarno (60,00 €) e' libero.
+          // Input: 16/12/2026 20:00, Campo Milone Sarno, 5vs5, 10, Privata
+          // (lega Amici del Calcetto).
+          // Esito atteso (TCS): corretto; quota di 6,00 € nel riepilogo; la
+          // partita privata e' creata "Aperta" con l'utente Organizzatore e lo
+          // slot prenotato. Che non compaia in bacheca dipende da privacy e
+          // lega salvate (findPubbliche e RLS, fuori dal Control): qui si
+          // verificano quelle.
+          final dataOra = DateTime(2026, 12, 16, 20);
+
+          final mostrato = await control.richiediRiepilogo(
+            dataOra: dataOra,
+            campoId: campoMiloneSarno,
+            tipologia: '5vs5',
+            numPartecipantiRichiesti: 10,
+            privacy: PrivacyPartita.privata,
+            legaId: legaAmiciDelCalcetto,
+          );
+          expect(mostrato.quotaIndividuale, 6.00);
+
+          final esito = await finalizza(
+            dataOra: dataOra,
+            privacy: PrivacyPartita.privata,
+            legaId: legaAmiciDelCalcetto,
+          );
+
+          final argomenti = verify(
+            () => prenotazioneRepository.creaPartitaConSlot(
+              captureAny(),
+              captureAny(),
+            ),
+          ).captured;
+          final partita = argomenti[0] as Partita;
+          final prenotazione = argomenti[1] as Prenotazione;
+          expect(partita.stato, StatoPartita.aperta);
+          expect(partita.giocatoreId, organizzatoreId);
+          expect(partita.privacy, PrivacyPartita.privata);
+          expect(partita.legaId, legaAmiciDelCalcetto);
+          expect(prenotazione.intervallo, intervallo(dataOra));
+          expect(prenotazione.statoBlocco, StatoBlocco.bloccato);
+          expect(esito.partita.legaId, legaAmiciDelCalcetto);
+          expect(esito.partita.privacy, PrivacyPartita.privata);
+        });
+      },
+    );
+
+    group('TC_3.1_1 anticipo minimo ricontrollato alla conferma (DT2)', () {
+      test('tc_3_1_1_anticipoScadutoAllaConferma_nonCreaLaPartita', () async {
+        // Variante di TC_3.1_1, scelta DT2 "troppo ravvicinata" del Test
+        // Plan, sulla conferma (UC_PAR_1 passo 4).
+        // Preparazione: alle 12:00 del 02/12/2026 il Giocatore chiede il
+        // riepilogo per le 15:30 dello stesso giorno (3 ore e 30 di
+        // anticipo): va a buon fine. Conferma alle 12:45, quando mancano 2
+        // ore e 45.
+        // Esito atteso (decisione E dei PM, D7): la conferma fallisce con
+        // ParametriPartitaNonValidiException sul campo "dataOra" e il
+        // messaggio sull'anticipo minimo; creaPartitaConSlot non viene
+        // chiamata. L'errore arriva come Future fallita.
+        var ora = DateTime(2026, 12, 2, 12);
+        DateTime orologio() => ora;
+        final gestioneCampiControl = GestioneCampiControl(
+          campoRepository: campoRepository,
+        );
+        final controlConOrologio = GestionePartitaControl(
+          prenotazioneControl: PrenotazioneControl(
+            prenotazioneRepository: prenotazioneRepository,
+            gestioneCampiControl: gestioneCampiControl,
+            orologio: orologio,
+          ),
+          gestioneCampiControl: gestioneCampiControl,
+          orologio: orologio,
+        );
+        final dataOra = DateTime(2026, 12, 2, 15, 30);
+
+        final riepilogo = await controlConOrologio.richiediRiepilogo(
+          dataOra: dataOra,
+          campoId: campoMiloneSarno,
+          tipologia: '5vs5',
+          numPartecipantiRichiesti: 10,
+          privacy: PrivacyPartita.pubblica,
+        );
+        expect(riepilogo.quotaIndividuale, 6.00);
+
+        ora = DateTime(2026, 12, 2, 12, 45);
+        final conferma = controlConOrologio.finalizzaCreazione(
+          dataOra: dataOra,
+          campoId: campoMiloneSarno,
+          tipologia: '5vs5',
+          numPartecipantiRichiesti: 10,
+          privacy: PrivacyPartita.pubblica,
+          giocatoreId: organizzatoreId,
+        );
+
+        await expectLater(
+          conferma,
+          throwsA(
+            isA<ParametriPartitaNonValidiException>()
+                .having(
+                  (e) => e.campo,
+                  'campo',
+                  ParametriPartitaNonValidiException.campoDataOra,
+                )
+                .having(
+                  (e) => e.message,
+                  'message',
+                  "La partita va creata almeno 3 ore prima dell'inizio.",
+                ),
+          ),
+        );
+        verifyNever(
+          () => prenotazioneRepository.creaPartitaConSlot(any(), any()),
+        );
+      });
     });
   });
 }
