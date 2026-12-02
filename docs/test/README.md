@@ -20,7 +20,8 @@ cambia prima il documento, nella stessa PR, e lo si dichiara nel template.
   si rinumerano. Niente test "in piu'" ideati da chi sviluppa o dall'agente: un
   test senza TC non entra nella PR (neanche come test aggiuntivo o di regressione).
 - **I test case esistono solo per i requisiti ad alta priorita'** elencati nella
-  sez. 4 del Test Plan: `RF_ACC_1`, `RF_ACC_2`, `RF_ACC_3`, `RF_LEG_1`, `RF_LEG_2`,
+  sez. 4 del Test Plan. E' una scelta progettuale: cio' che non ha test case non
+  si testa, e questo non e' una mancanza da colmare. I requisiti sono: `RF_ACC_1`, `RF_ACC_2`, `RF_ACC_3`, `RF_LEG_1`, `RF_LEG_2`,
   `RF_PAR_1`, `RF_PAR_2`, `RF_PAR_3`, `RF_POS_1`, `RF_PAG_1`, `RF_PAG_2`, `RF_PAG_3`.
   I requisiti di media priorita' (`RF_ACC_4`, `RF_LEG_3`, `RF_PAG_4`, `RF_SS_1`,
   `RF_SS_2`, `RF_POS_2`, `RF_NOT_2`), le sole visualizzazioni (`RF_LEG_4`) e le
