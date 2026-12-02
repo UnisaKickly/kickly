@@ -32,8 +32,10 @@ const ENV_VALIDO: Record<string, string> = {
     "https://unisakickly.github.io/kickly/#/gestore/ok",
   STRIPE_ACCOUNT_REFRESH_URL:
     "https://unisakickly.github.io/kickly/#/gestore/ripeti",
+  STRIPE_WEBHOOK_SECRET: "whsec_finta",
 };
 const ORIGINE = "https://unisakickly.github.io";
+const SEGRETO_WEBHOOK_TEST = "whsec_finta";
 
 /** Richiesta registrata dallo Stripe finto. */
 interface RichiestaStripe {
@@ -60,6 +62,14 @@ interface Ambiente {
   sessioni: Map<string, { status: string; url: string }>;
   gestori: Map<string, string | null>;
   guasti: Map<string, Guasto>;
+  eventiWebhook: Map<
+    string,
+    { tipo: string; riferimentoEsterno: string | null }
+  >;
+  quoteWebhook: Map<string, { id: string; statoVersamento: string }>;
+  transizioniTransazione: number;
+  transizioniQuota: number;
+  aggiornamentiPartita: number;
   /** Orologio iniettato in Dipendenze.adesso: i test lo spostano a mano. */
   orologio: { adesso: Date };
 }
@@ -101,6 +111,16 @@ function creaAmbiente(opzioni: {
     sessioni: new Map(),
     gestori: new Map(opzioni.gestori ?? []),
     guasti: new Map(),
+    eventiWebhook: new Map(),
+    quoteWebhook: new Map(
+      quota === null ? [] : [[quota.id, {
+        id: quota.id,
+        statoVersamento: quota.statoVersamento,
+      }]],
+    ),
+    transizioniTransazione: 0,
+    transizioniQuota: 0,
+    aggiornamentiPartita: 0,
     orologio: { adesso: INIZIO },
     dipendenze: undefined as unknown as Dipendenze,
   };
@@ -226,6 +246,60 @@ function creaAmbiente(opzioni: {
       }
       return Promise.resolve();
     },
+    leggiEventoWebhook: (eventId) =>
+      Promise.resolve(ambiente.eventiWebhook.has(eventId)),
+    leggiTransazionePerRiferimento: (riferimentoEsterno) => {
+      const transazione = ambiente.transazioni.find((t) =>
+        t.riferimentoEsterno === riferimentoEsterno
+      );
+      return Promise.resolve(
+        transazione
+          ? {
+            id: transazione.id,
+            stato: transazione.stato,
+            quotaId: transazione.quotaId,
+          }
+          : null,
+      );
+    },
+    leggiQuotaWebhook: (id) =>
+      Promise.resolve(ambiente.quoteWebhook.get(id) ?? null),
+    aggiornaTransazioneWebhook: (id, stato, dataEsito) => {
+      const transazione = ambiente.transazioni.find((t) => t.id === id);
+      if (
+        transazione === undefined ||
+        (stato === "fallita" && transazione.stato !== "in_attesa") ||
+        (stato === "completata" && transazione.stato === "completata")
+      ) {
+        return Promise.resolve(false);
+      }
+      transazione.stato = stato;
+      transazione.dataEsito = dataEsito;
+      ambiente.transizioniTransazione += 1;
+      return Promise.resolve(true);
+    },
+    aggiornaQuotaWebhook: (id) => {
+      const quotaWebhook = ambiente.quoteWebhook.get(id);
+      if (
+        quotaWebhook === undefined ||
+        quotaWebhook.statoVersamento === "versata"
+      ) {
+        return Promise.resolve(false);
+      }
+      quotaWebhook.statoVersamento = "versata";
+      ambiente.transizioniQuota += 1;
+      return Promise.resolve(true);
+    },
+    registraEventoWebhook: (dati) => {
+      if (ambiente.eventiWebhook.has(dati.eventId)) {
+        return Promise.resolve("conflitto" as const);
+      }
+      ambiente.eventiWebhook.set(dati.eventId, {
+        tipo: dati.tipo,
+        riferimentoEsterno: dati.riferimentoEsterno,
+      });
+      return Promise.resolve("registrato" as const);
+    },
     leggiGestoreCampo: (id) =>
       Promise.resolve(
         ambiente.gestori.has(id)
@@ -262,6 +336,106 @@ async function chiama(
   );
   const testo = await risposta.text();
   return { stato: risposta.status, json: JSON.parse(testo), risposta };
+}
+
+/**
+ * Costruisce un evento Checkout fittizio con i campi usati dal webhook.
+ */
+function creaEventoCheckout(
+  eventId: string,
+  tipo: string,
+  opzioni: {
+    sessioneId?: string;
+    metadata?: Record<string, unknown>;
+    paymentStatus?: string;
+  } = {},
+): Record<string, unknown> {
+  const oggetto: Record<string, unknown> = {
+    object: "checkout.session",
+    id: opzioni.sessioneId ?? "cs_test_webhook",
+    metadata: opzioni.metadata ?? { quota_id: QUOTA },
+  };
+  if (tipo === "checkout.session.completed") {
+    oggetto.payment_status = opzioni.paymentStatus ?? "paid";
+  }
+  return {
+    id: eventId,
+    type: tipo,
+    data: { object: oggetto },
+  };
+}
+
+/**
+ * Firma il body originale con la chiave di test e l'orologio finto.
+ */
+async function firmaWebhook(
+  ambiente: Ambiente,
+  corpo: string,
+): Promise<string> {
+  const timestamp = Math.floor(ambiente.orologio.adesso.getTime() / 1000);
+  const chiave = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(SEGRETO_WEBHOOK_TEST),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const firma = new Uint8Array(
+    await crypto.subtle.sign(
+      "HMAC",
+      chiave,
+      new TextEncoder().encode(`${timestamp}.${corpo}`),
+    ),
+  );
+  const esadecimale = [...firma].map((byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+  return `t=${timestamp},v1=${esadecimale}`;
+}
+
+/**
+ * Invia un evento Stripe finto e permette di alterare firma o body nei test.
+ */
+async function chiamaWebhook(
+  ambiente: Ambiente,
+  evento: Record<string, unknown>,
+  opzioni: { firma?: string | null; corpo?: string } = {},
+): Promise<{ stato: number; json: Record<string, unknown> }> {
+  const corpo = opzioni.corpo ?? JSON.stringify(evento);
+  const firma = opzioni.firma === null
+    ? null
+    : opzioni.firma ?? await firmaWebhook(ambiente, corpo);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (firma !== null) headers["stripe-signature"] = firma;
+
+  const risposta = await gestisciRichiesta(
+    new Request("http://localhost/functions/v1/pagamenti", {
+      method: "POST",
+      headers,
+      body: corpo,
+    }),
+    ambiente.dipendenze,
+  );
+  return { stato: risposta.status, json: await risposta.json() };
+}
+
+/**
+ * Registra una Transazione in attesa che corrisponde alla sessione Checkout finta.
+ */
+function aggiungiTransazioneWebhook(
+  ambiente: Ambiente,
+  stato = "in_attesa",
+  riferimentoEsterno = "cs_test_webhook",
+): void {
+  ambiente.transazioni.push({
+    id: "tr-webhook",
+    quotaId: QUOTA,
+    importo: 8.29,
+    stato,
+    riferimentoEsterno,
+  });
 }
 
 const PAGA = { azione: "crea_pagamento", quota_id: QUOTA };
@@ -1158,4 +1332,252 @@ Deno.test("url_di_configurazione_assente_o_non_valido_codice_configurazione_non_
     assert.equal(json.codice, "configurazione_non_valida");
     assert.equal(ambiente.richiesteStripe.length, 0);
   }
+});
+
+// --- Webhook Stripe (KCK-317): firma, idempotenza e stati pagamento ---
+
+Deno.test("webhook_rifiuta_firma_errata_o_body_manomesso_senza_scritture", async () => {
+  const ambiente = creaAmbiente();
+  aggiungiTransazioneWebhook(ambiente);
+  const evento = creaEventoCheckout(
+    "evt_kck317_firma_non_valida",
+    "checkout.session.completed",
+  );
+  const corpoFirmato = JSON.stringify(evento);
+  const firmaValida = await firmaWebhook(ambiente, corpoFirmato);
+  const timestamp = Math.floor(INIZIO.getTime() / 1000);
+  const firmaErrata = await chiamaWebhook(ambiente, evento, {
+    firma: `t=${timestamp},v1=${"f".repeat(64)}`,
+  });
+  const bodyManomesso = await chiamaWebhook(ambiente, evento, {
+    firma: firmaValida,
+    corpo: corpoFirmato.replace('"paid"', '"unpaid"'),
+  });
+
+  assert.equal(firmaErrata.stato, 400);
+  assert.equal(bodyManomesso.stato, 400);
+  assert.equal(ambiente.transazioni[0].stato, "in_attesa");
+  assert.equal(ambiente.quoteWebhook.get(QUOTA)?.statoVersamento, "da_versare");
+  assert.equal(ambiente.transizioniTransazione, 0);
+  assert.equal(ambiente.transizioniQuota, 0);
+  assert.equal(ambiente.eventiWebhook.size, 0);
+});
+
+Deno.test("webhook_senza_header_firma_stripe_rifiutato_con_401", async () => {
+  const ambiente = creaAmbiente();
+  aggiungiTransazioneWebhook(ambiente);
+  const evento = creaEventoCheckout(
+    "evt_kck317_firma_assente",
+    "checkout.session.completed",
+  );
+
+  const { stato } = await chiamaWebhook(ambiente, evento, { firma: null });
+
+  assert.equal(stato, 401);
+  assert.equal(ambiente.transazioni[0].stato, "in_attesa");
+  assert.equal(ambiente.transizioniTransazione, 0);
+  assert.equal(ambiente.transizioniQuota, 0);
+  assert.equal(ambiente.eventiWebhook.size, 0);
+});
+
+Deno.test("webhook_pagamento_confermato_aggiorna_transazione_e_quota_senza_scrivere_partita", async () => {
+  for (
+    const tipo of [
+      "checkout.session.completed",
+      "checkout.session.async_payment_succeeded",
+    ]
+  ) {
+    const ambiente = creaAmbiente();
+    aggiungiTransazioneWebhook(ambiente);
+    const eventId = `evt_kck317_successo_${tipo}`;
+    const { stato } = await chiamaWebhook(
+      ambiente,
+      creaEventoCheckout(eventId, tipo),
+    );
+
+    assert.equal(stato, 200, tipo);
+    assert.equal(ambiente.transazioni[0].stato, "completata", tipo);
+    assert.deepEqual(ambiente.transazioni[0].dataEsito, INIZIO, tipo);
+    assert.equal(
+      ambiente.quoteWebhook.get(QUOTA)?.statoVersamento,
+      "versata",
+      tipo,
+    );
+    assert.equal(ambiente.eventiWebhook.has(eventId), true, tipo);
+    assert.equal(ambiente.transizioniTransazione, 1, tipo);
+    assert.equal(ambiente.transizioniQuota, 1, tipo);
+    assert.equal(ambiente.aggiornamentiPartita, 0, tipo);
+  }
+});
+
+Deno.test("webhook_replay_e_consegna_duplicata_sessione_applicano_una_sola_transizione", async () => {
+  const ambiente = creaAmbiente();
+  aggiungiTransazioneWebhook(ambiente);
+  const primoEvento = creaEventoCheckout(
+    "evt_kck317_replay",
+    "checkout.session.completed",
+  );
+
+  const prima = await chiamaWebhook(ambiente, primoEvento);
+  const replay = await chiamaWebhook(ambiente, primoEvento);
+  const duplicatoSessione = await chiamaWebhook(
+    ambiente,
+    creaEventoCheckout(
+      "evt_kck317_stessa_sessione",
+      "checkout.session.async_payment_succeeded",
+    ),
+  );
+
+  assert.equal(prima.stato, 200);
+  assert.equal(replay.stato, 200);
+  assert.equal(duplicatoSessione.stato, 200);
+  assert.equal(ambiente.transazioni[0].stato, "completata");
+  assert.equal(ambiente.quoteWebhook.get(QUOTA)?.statoVersamento, "versata");
+  assert.equal(ambiente.transizioniTransazione, 1);
+  assert.equal(ambiente.transizioniQuota, 1);
+  assert.equal(ambiente.eventiWebhook.size, 2);
+});
+
+Deno.test("webhook_pagamento_fallito_o_scaduto_non_versa_la_quota", async () => {
+  for (
+    const tipo of [
+      "checkout.session.expired",
+      "checkout.session.async_payment_failed",
+    ]
+  ) {
+    const ambiente = creaAmbiente();
+    aggiungiTransazioneWebhook(ambiente);
+    const eventId = `evt_kck317_fallito_${tipo}`;
+    const { stato } = await chiamaWebhook(
+      ambiente,
+      creaEventoCheckout(eventId, tipo),
+    );
+
+    assert.equal(stato, 200, tipo);
+    assert.equal(ambiente.transazioni[0].stato, "fallita", tipo);
+    assert.deepEqual(ambiente.transazioni[0].dataEsito, INIZIO, tipo);
+    assert.equal(
+      ambiente.quoteWebhook.get(QUOTA)?.statoVersamento,
+      "da_versare",
+      tipo,
+    );
+    assert.equal(ambiente.eventiWebhook.has(eventId), true, tipo);
+    assert.equal(ambiente.transizioniTransazione, 1, tipo);
+    assert.equal(ambiente.transizioniQuota, 0, tipo);
+  }
+});
+
+Deno.test("webhook_orfano_viene_registrato_e_confermato_senza_errori", async () => {
+  const senzaMetadata = creaAmbiente();
+  aggiungiTransazioneWebhook(senzaMetadata);
+  const senzaQuotaId = await chiamaWebhook(
+    senzaMetadata,
+    creaEventoCheckout(
+      "evt_kck317_senza_metadata",
+      "checkout.session.completed",
+      { metadata: {} },
+    ),
+  );
+
+  const senzaTransazione = creaAmbiente();
+  const senzaRigaTransazione = await chiamaWebhook(
+    senzaTransazione,
+    creaEventoCheckout(
+      "evt_kck317_senza_transazione",
+      "checkout.session.completed",
+    ),
+  );
+
+  const senzaQuota = creaAmbiente();
+  aggiungiTransazioneWebhook(senzaQuota);
+  senzaQuota.quoteWebhook.delete(QUOTA);
+  const senzaRigaQuota = await chiamaWebhook(
+    senzaQuota,
+    creaEventoCheckout(
+      "evt_kck317_senza_quota",
+      "checkout.session.completed",
+    ),
+  );
+
+  for (const risposta of [senzaQuotaId, senzaRigaTransazione, senzaRigaQuota]) {
+    assert.equal(risposta.stato, 200);
+  }
+  assert.equal(senzaMetadata.eventiWebhook.size, 1);
+  assert.equal(senzaTransazione.eventiWebhook.size, 1);
+  assert.equal(senzaQuota.eventiWebhook.size, 1);
+  assert.equal(senzaMetadata.transizioniTransazione, 0);
+  assert.equal(senzaTransazione.transizioniQuota, 0);
+  assert.equal(senzaQuota.transizioniTransazione, 0);
+});
+
+Deno.test("webhook_non_pertinente_risponde_200_senza_scritture", async () => {
+  const ambiente = creaAmbiente();
+  const evento = {
+    id: "evt_kck317_non_pertinente",
+    type: "customer.updated",
+    data: { object: { object: "customer", id: "cus_finto" } },
+  };
+
+  const { stato } = await chiamaWebhook(ambiente, evento);
+
+  assert.equal(stato, 200);
+  assert.equal(ambiente.eventiWebhook.size, 0);
+  assert.equal(ambiente.transizioniTransazione, 0);
+  assert.equal(ambiente.transizioniQuota, 0);
+});
+
+Deno.test("webhook_conflitto_persistenza_evento_risponde_200", async () => {
+  const ambiente = creaAmbiente();
+  aggiungiTransazioneWebhook(ambiente);
+  ambiente.dipendenze.registraEventoWebhook = () =>
+    Promise.resolve("conflitto");
+
+  const { stato } = await chiamaWebhook(
+    ambiente,
+    creaEventoCheckout(
+      "evt_kck317_conflitto_registro",
+      "checkout.session.completed",
+    ),
+  );
+
+  assert.equal(stato, 200);
+  assert.equal(ambiente.transazioni[0].stato, "completata");
+  assert.equal(ambiente.quoteWebhook.get(QUOTA)?.statoVersamento, "versata");
+});
+
+Deno.test("webhook_non_registra_evento_se_una_scrittura_db_fallisce", async () => {
+  const erroreTransazione = creaAmbiente();
+  aggiungiTransazioneWebhook(erroreTransazione);
+  erroreTransazione.dipendenze.aggiornaTransazioneWebhook = () =>
+    Promise.reject(new Error("DB non raggiungibile"));
+  const rispostaTransazione = await chiamaWebhook(
+    erroreTransazione,
+    creaEventoCheckout(
+      "evt_kck317_errore_transazione",
+      "checkout.session.completed",
+    ),
+  );
+
+  const erroreQuota = creaAmbiente();
+  aggiungiTransazioneWebhook(erroreQuota);
+  erroreQuota.dipendenze.aggiornaQuotaWebhook = () =>
+    Promise.reject(new Error("DB non raggiungibile"));
+  const rispostaQuota = await chiamaWebhook(
+    erroreQuota,
+    creaEventoCheckout(
+      "evt_kck317_errore_quota",
+      "checkout.session.completed",
+    ),
+  );
+
+  assert.equal(rispostaTransazione.stato, 500);
+  assert.equal(erroreTransazione.eventiWebhook.size, 0);
+  assert.equal(erroreTransazione.transazioni[0].stato, "in_attesa");
+  assert.equal(rispostaQuota.stato, 500);
+  assert.equal(erroreQuota.eventiWebhook.size, 0);
+  assert.equal(erroreQuota.transazioni[0].stato, "completata");
+  assert.equal(
+    erroreQuota.quoteWebhook.get(QUOTA)?.statoVersamento,
+    "da_versare",
+  );
 });

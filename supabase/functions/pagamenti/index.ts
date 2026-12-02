@@ -58,6 +58,13 @@ export interface TransazionePagamento {
   riferimentoEsterno: string;
 }
 
+/** Dati della Transazione di pagamento trovata tramite la sessione Checkout. */
+export interface TransazioneWebhook {
+  id: string;
+  stato: string;
+  quotaId: string | null;
+}
+
 /**
  * Tutto cio' che la funzione usa dall'esterno. Viene iniettato perche' i test
  * possano sostituire Stripe (`fetch`), il DB e l'autenticazione con dei finti.
@@ -81,6 +88,24 @@ export interface Dipendenze {
     transazioneId: string,
     dataEsito: Date,
   ) => Promise<void>;
+  leggiEventoWebhook: (eventId: string) => Promise<boolean>;
+  leggiTransazionePerRiferimento: (
+    riferimentoEsterno: string,
+  ) => Promise<TransazioneWebhook | null>;
+  leggiQuotaWebhook: (
+    quotaId: string,
+  ) => Promise<{ id: string; statoVersamento: string } | null>;
+  aggiornaTransazioneWebhook: (
+    transazioneId: string,
+    stato: "completata" | "fallita",
+    dataEsito: Date,
+  ) => Promise<boolean>;
+  aggiornaQuotaWebhook: (quotaId: string) => Promise<boolean>;
+  registraEventoWebhook: (dati: {
+    eventId: string;
+    tipo: string;
+    riferimentoEsterno: string | null;
+  }) => Promise<"registrato" | "conflitto">;
   leggiGestoreCampo: (
     accountId: string,
   ) => Promise<{ idAccountPagamenti: string | null } | null>;
@@ -160,7 +185,15 @@ export async function gestisciRichiesta(
   // Stripe invia il webhook senza JWT utente: lo si instrada dalla firma prima
   // della configurazione e dell'autenticazione usate dalle azioni dell'app.
   if (req.method === "POST" && req.headers.has("stripe-signature")) {
-    return await gestisciWebhookStripe(req, dipendenze);
+    try {
+      return await gestisciWebhookStripe(req, dipendenze);
+    } catch (errore) {
+      console.error(
+        "pagamenti: errore interno webhook",
+        errore instanceof Error ? errore.name : "",
+      );
+      return rispondiErrore(500, "errore_interno", "errore interno", null);
+    }
   }
 
   const configurazione = leggiConfigurazione(dipendenze.env);
@@ -279,10 +312,9 @@ export async function gestisciRichiesta(
 /**
  * Verifica e valida il webhook Stripe prima di qualunque accesso ai dati.
  *
- * Gli eventi non pertinenti vengono confermati senza scritture. Gli eventi di
- * pagamento pertinenti restano non confermati finche' il successivo step non
- * implementera' le transizioni atomiche di Transazione, Quota e Partita: la
- * risposta 500 fa si' che Stripe li ritenti invece di perderli.
+ * Gli eventi non pertinenti vengono confermati senza scritture. Per gli eventi
+ * rilevanti controlla prima il registro persistente, applica solo le transizioni
+ * necessarie e registra l'evento dopo tutte le scritture riuscite.
  */
 async function gestisciWebhookStripe(
   req: Request,
@@ -343,24 +375,142 @@ async function gestisciWebhookStripe(
     json.type === "checkout.session.completed" &&
     oggetto.payment_status !== "paid"
   ) {
-    return rispondi(200, { ricevuto: true }, null);
+    return rispostaWebhookRicevuto();
   }
 
   if (!tipoEventoPagamento(json.type)) {
-    return rispondi(200, { ricevuto: true }, null);
+    return rispostaWebhookRicevuto();
   }
 
-  // Non si conferma a Stripe un pagamento pertinente prima che siano disponibili
-  // gli aggiornamenti idempotenti della Transazione e della Quota.
-  console.error(
-    "pagamenti: elaborazione webhook in attesa dello step successivo",
+  // Il registro persistente rende innocua la riconsegna dello stesso event.id.
+  if (await dipendenze.leggiEventoWebhook(json.id)) {
+    return rispostaWebhookRicevuto();
+  }
+
+  const riferimentoEsterno = oggetto.id as string;
+  const dataEsito = dipendenze.adesso();
+  const eventoRiuscito = json.type === "checkout.session.completed" ||
+    json.type === "checkout.session.async_payment_succeeded";
+
+  if (eventoRiuscito) {
+    const quotaId = leggiQuotaIdEvento(oggetto);
+    if (quotaId === null) {
+      return await registraEventoWebhookEConferma(
+        json,
+        riferimentoEsterno,
+        dipendenze,
+      );
+    }
+
+    const [transazione, quota] = await Promise.all([
+      dipendenze.leggiTransazionePerRiferimento(riferimentoEsterno),
+      dipendenze.leggiQuotaWebhook(quotaId),
+    ]);
+    if (transazione === null || quota === null) {
+      return await registraEventoWebhookEConferma(
+        json,
+        riferimentoEsterno,
+        dipendenze,
+      );
+    }
+    if (transazione.quotaId !== quota.id) {
+      throw new Error("transazione e quota del webhook non coerenti");
+    }
+
+    // Una coppia gia' allineata non richiede altre scritture, ma l'evento viene
+    // comunque registrato per impedire elaborazioni ripetute.
+    if (
+      transazione.stato === "completata" &&
+      quota.statoVersamento === "versata"
+    ) {
+      return await registraEventoWebhookEConferma(
+        json,
+        riferimentoEsterno,
+        dipendenze,
+      );
+    }
+
+    await dipendenze.aggiornaTransazioneWebhook(
+      transazione.id,
+      "completata",
+      dataEsito,
+    );
+    if (quota.statoVersamento !== "versata") {
+      // L'aggiornamento della Quota attiva il trigger DB D26: qui non si scrivono
+      // direttamente Partita o Prenotazione.
+      await dipendenze.aggiornaQuotaWebhook(quota.id);
+    }
+  } else {
+    const transazione = await dipendenze.leggiTransazionePerRiferimento(
+      riferimentoEsterno,
+    );
+    if (transazione === null) {
+      return await registraEventoWebhookEConferma(
+        json,
+        riferimentoEsterno,
+        dipendenze,
+      );
+    }
+
+    // Un esito fallito non deve mai retrocedere una Transazione gia' finalizzata.
+    if (transazione.stato === "in_attesa") {
+      await dipendenze.aggiornaTransazioneWebhook(
+        transazione.id,
+        "fallita",
+        dataEsito,
+      );
+    }
+  }
+
+  return await registraEventoWebhookEConferma(
+    json,
+    riferimentoEsterno,
+    dipendenze,
   );
-  return rispondiErrore(
-    500,
-    "errore_interno",
-    "elaborazione webhook non disponibile",
-    null,
-  );
+}
+
+/**
+ * Registra un Checkout Session associato alla Quota indicata nei metadata.
+ *
+ * Un metadata mancante o non valido identifica una sessione orfana, che va
+ * comunque riconosciuta per evitare retry infiniti di Stripe.
+ */
+function leggiQuotaIdEvento(
+  oggetto: Record<string, unknown>,
+): string | null {
+  const metadata = oggetto.metadata;
+  if (
+    typeof metadata !== "object" || metadata === null ||
+    Array.isArray(metadata)
+  ) {
+    return null;
+  }
+  const quotaId = (metadata as Record<string, unknown>).quota_id;
+  return typeof quotaId === "string" && FORMATO_UUID.test(quotaId)
+    ? quotaId
+    : null;
+}
+
+/**
+ * Memorizza l'evento dopo le mutazioni riuscite; una chiave primaria in conflitto
+ * indica una consegna concorrente gia' accettata e si risponde comunque 200.
+ */
+async function registraEventoWebhookEConferma(
+  evento: EventoStripe,
+  riferimentoEsterno: string,
+  dipendenze: Dipendenze,
+): Promise<Response> {
+  await dipendenze.registraEventoWebhook({
+    eventId: evento.id,
+    tipo: evento.type,
+    riferimentoEsterno,
+  });
+  return rispostaWebhookRicevuto();
+}
+
+/** Risposta 200 con cui Stripe considera ricevuto l'evento. */
+function rispostaWebhookRicevuto(): Response {
+  return rispondi(200, { ricevuto: true }, null);
 }
 
 /**
@@ -926,6 +1076,88 @@ function creaDipendenzeSupabase(): Dipendenze {
         .eq("id", transazioneId)
         .eq("stato", "in_attesa");
       if (error) throw new Error(`segnaTransazioneFallita: ${error.code}`);
+    },
+
+    async leggiEventoWebhook(eventId) {
+      const { data, error } = await db
+        .from("eventi_webhook_stripe")
+        .select("event_id")
+        .eq("event_id", eventId)
+        .maybeSingle();
+      if (error) throw new Error(`leggiEventoWebhook: ${error.code}`);
+      return data !== null;
+    },
+
+    async leggiTransazionePerRiferimento(riferimentoEsterno) {
+      const { data, error } = await db
+        .from("transazione")
+        .select("id, stato, quota_id")
+        .eq("riferimento_esterno", riferimentoEsterno)
+        .eq("tipo", "pagamento")
+        .maybeSingle();
+      if (error) {
+        throw new Error(`leggiTransazionePerRiferimento: ${error.code}`);
+      }
+      return data
+        ? {
+          id: data.id as string,
+          stato: data.stato as string,
+          quotaId: (data.quota_id as string | null) ?? null,
+        }
+        : null;
+    },
+
+    async leggiQuotaWebhook(quotaId) {
+      const { data, error } = await db
+        .from("quota")
+        .select("id, stato_versamento")
+        .eq("id", quotaId)
+        .maybeSingle();
+      if (error) throw new Error(`leggiQuotaWebhook: ${error.code}`);
+      return data
+        ? {
+          id: data.id as string,
+          statoVersamento: data.stato_versamento as string,
+        }
+        : null;
+    },
+
+    async aggiornaTransazioneWebhook(transazioneId, stato, dataEsito) {
+      const statiAggiornabili = stato === "completata"
+        ? ["in_attesa", "fallita"]
+        : ["in_attesa"];
+      const { data, error } = await db
+        .from("transazione")
+        .update({ stato, data_esito: dataEsito.toISOString() })
+        .eq("id", transazioneId)
+        .in("stato", statiAggiornabili)
+        .select("id")
+        .maybeSingle();
+      if (error) throw new Error(`aggiornaTransazioneWebhook: ${error.code}`);
+      return data !== null;
+    },
+
+    async aggiornaQuotaWebhook(quotaId) {
+      const { data, error } = await db
+        .from("quota")
+        .update({ stato_versamento: "versata" })
+        .eq("id", quotaId)
+        .neq("stato_versamento", "versata")
+        .select("id")
+        .maybeSingle();
+      if (error) throw new Error(`aggiornaQuotaWebhook: ${error.code}`);
+      return data !== null;
+    },
+
+    async registraEventoWebhook(dati) {
+      const { error } = await db.from("eventi_webhook_stripe").insert({
+        event_id: dati.eventId,
+        tipo: dati.tipo,
+        riferimento_esterno: dati.riferimentoEsterno,
+      });
+      if (error?.code === "23505") return "conflitto";
+      if (error) throw new Error(`registraEventoWebhook: ${error.code}`);
+      return "registrato";
     },
 
     async leggiGestoreCampo(accountId) {
