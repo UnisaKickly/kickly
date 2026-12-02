@@ -50,6 +50,11 @@ export interface SessioneCheckout {
   status: StatoSessioneCheckout;
 }
 
+/** Dati del transfer Stripe destinato al Gestore del Campo. */
+export interface TransferAccredito {
+  id: string;
+}
+
 /**
  * Esegue una richiesta verso Stripe e restituisce il JSON della risposta.
  *
@@ -170,6 +175,42 @@ export async function leggiSessioneCheckout(
     `/checkout/sessions/${encodeURIComponent(idSessione)}`,
   );
   return leggiSessione(json);
+}
+
+/**
+ * Dispone il transfer Stripe al Gestore per la prenotazione indicata (RF_PAG_2).
+ *
+ * L'importo netto e l'account destinatario sono letti dal server. La chiave
+ * stabile per prenotazione fa restituire a Stripe lo stesso transfer se una
+ * richiesta viene ripetuta, evitando un secondo accredito (DG2).
+ */
+export async function disponiTransferAccredito(
+  fetchStripe: Fetch,
+  chiaveSegreta: string,
+  dati: {
+    importoCentesimi: number;
+    idAccountPagamenti: string;
+    partitaId: string;
+    chiaveIdempotenza: string;
+  },
+): Promise<TransferAccredito> {
+  const json = await chiamaStripe(
+    fetchStripe,
+    chiaveSegreta,
+    "POST",
+    "/transfers",
+    {
+      amount: String(dati.importoCentesimi),
+      currency: "eur",
+      destination: dati.idAccountPagamenti,
+      transfer_group: dati.partitaId,
+    },
+    dati.chiaveIdempotenza,
+  );
+  if (typeof json.id !== "string") {
+    throw new ErroreStripe(null);
+  }
+  return { id: json.id };
 }
 
 /**

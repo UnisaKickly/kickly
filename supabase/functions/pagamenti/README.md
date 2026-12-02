@@ -1,9 +1,10 @@
-# Edge Function `pagamenti` (KCK-225)
+# Edge Function `pagamenti` (KCK-225, KCK-325)
 
 Collega l'account Stripe del Gestore del Campo (`onboarding_gestore`, D3) e crea
 la Checkout Session per versare una Quota (`crea_pagamento`, RF_PAG_1,
-UC_PAG_1). Funziona solo in **modalità test** di Stripe: la funzione rifiuta
-qualsiasi chiave che non inizi con `sk_test_`.
+UC_PAG_1). Dispone inoltre il transfer dell'importo netto al Gestore
+(`disponi_accredito`, RF_PAG_2). Funziona solo in **modalità test** di Stripe:
+la funzione rifiuta qualsiasi chiave che non inizi con `sk_test_`.
 
 La chiave segreta di Stripe resta solo sul server (DG1, SDD v1.4 §1.3 e §3.3).
 Nessun dato di carta o IBAN passa dall'app: il Giocatore paga sulla pagina
@@ -13,19 +14,23 @@ Fuori da questo ticket:
 
 - il webhook che porta la Transazione a `completata` o `fallita` e la Quota a
   `versata` (KCK-231);
-- l'accredito al Gestore (RF_PAG_2).
+- la conferma della partita e le notifiche, gestite dal flusso chiamante.
 
 ## Azioni
 
 Tutte le richieste sono `POST` con il JWT dell'utente nell'header
 `Authorization` e un corpo JSON.
 
-| Azione               | Corpo                                                  | Risposta                                                  |
-| -------------------- | ------------------------------------------------------ | --------------------------------------------------------- |
-| `onboarding_gestore` | `{ "azione": "onboarding_gestore" }`                   | `{ "url": ... }`: pagina di onboarding ospitata da Stripe |
-| `crea_pagamento`     | `{ "azione": "crea_pagamento", "quota_id": "<uuid>" }` | `{ "url": ... }`: pagina Checkout di Stripe               |
+| Azione               | Corpo                                                                     | Risposta                                                  |
+| -------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `onboarding_gestore` | `{ "azione": "onboarding_gestore" }`                                      | `{ "url": ... }`: pagina di onboarding ospitata da Stripe |
+| `crea_pagamento`     | `{ "azione": "crea_pagamento", "quota_id": "<uuid>" }`                    | `{ "url": ... }`: pagina Checkout di Stripe               |
+| `disponi_accredito`  | `{ "azione": "disponi_accredito", "prenotazione_id": "<uuid>" }`         | `{ "esito": "accredito_disposto" }`                       |
 
-L'importo non si manda: lo legge il server da `quota.importo`.
+Gli importi non si mandano: quello del pagamento viene letto da `quota.importo`;
+il netto dell'accredito viene letto da `prenotazione.netto_gestore`. Per
+disporre l'accredito il server verifica che la partita sia `Completa`, tutte le
+quote risultino `versata` e il Gestore abbia un account Stripe collegato.
 
 ## Codici di errore
 
@@ -35,17 +40,22 @@ tecnico. I testi per il Giocatore arrivano con KCK-214.
 
 | Codice                               | Stato HTTP | Quando                                                                                                                                                                                               |
 | ------------------------------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `richiesta_non_valida`               | 400        | il corpo non è un oggetto JSON (anche un array), oppure in `crea_pagamento` `quota_id` manca o non è un uuid: in quel caso il DB non viene letto                                                     |
-| `azione_non_valida`                  | 400        | `azione` assente o diversa da `onboarding_gestore` e `crea_pagamento`                                                                                                                                |
+| `richiesta_non_valida`               | 400        | il corpo non è un oggetto JSON (anche un array), oppure manca `quota_id` / `prenotazione_id` valido: in quel caso il DB non viene letto                                                              |
+| `azione_non_valida`                  | 400        | `azione` assente o diversa da `onboarding_gestore`, `crea_pagamento` e `disponi_accredito`                                                                                                           |
 | `non_autenticato`                    | 401        | JWT assente o non valido                                                                                                                                                                             |
 | `non_gestore`                        | 403        | `onboarding_gestore` chiamato da un utente che non è Gestore del Campo                                                                                                                               |
+| `attore_non_autorizzato`             | 403        | l'utente non è partecipante confermato, organizzatore della partita o Gestore proprietario del campo                                                                                                 |
 | `quota_non_trovata`                  | 404        | la Quota non esiste o appartiene a un altro Giocatore                                                                                                                                                |
+| `prenotazione_non_trovata`           | 404        | la prenotazione dell'accredito non esiste                                                                                                                                                            |
 | `metodo_non_ammesso`                 | 405        | metodo diverso da `POST` e `OPTIONS`                                                                                                                                                                 |
 | `non_iscritto`                       | 409        | la Partecipazione della Quota non è `confermata` (UC_PAG_1)                                                                                                                                          |
-| `partita_non_completa`               | 409        | la Partita non è nello stato `Completa` (UC_PAG_1)                                                                                                                                                   |
+| `partita_non_completa`               | 409        | la Partita non è nello stato `Completa`                                                                                                                                                              |
 | `quota_gia_versata`                  | 409        | `stato_versamento` = `versata`                                                                                                                                                                       |
 | `quota_rimborsata`                   | 409        | `stato_versamento` = `rimborsata`                                                                                                                                                                    |
 | `termine_scaduto`                    | 409        | il termine di versamento è passato (UC_PAG_1)                                                                                                                                                        |
+| `quote_non_versate`                  | 409        | non tutte le quote della partita associata alla prenotazione risultano `versata`                                                                                                                     |
+| `gestore_non_collegato`              | 409        | il Gestore della prenotazione non ha un account Stripe collegato                                                                                                                                     |
+| `accredito_gia_disposto`             | 409        | esiste già un accredito non fallito per la prenotazione, oppure una richiesta concorrente lo ha registrato                                                                                           |
 | `pagamento_in_verifica`              | 409        | la Quota ha un pagamento `completata`, oppure la sessione `in_attesa` risulta `complete` su Stripe: si attende il webhook di KCK-231                                                                 |
 | `pagamento_in_corso`                 | 409        | richiesta concorrente (conflitto 23505) senza un pagamento `in_attesa` da riusare, o con la sessione dell'altra richiesta scaduta: un nuovo tentativo funziona                                       |
 | `configurazione_non_valida`          | 500        | manca una variabile d'ambiente, uno dei quattro URL è assente o non valido, oppure la chiave non è `sk_test_`. È l'unica risposta senza header CORS, perché l'origine si ricava dalla configurazione |
@@ -105,6 +115,16 @@ Un account creato su Stripe ma non salvato può restare orfano se l'errore cade 
 cavallo di due finestre. In modalità test non ha effetti. Appena l'id è salvato
 in `gestore_campo.id_account_pagamenti`, i tentativi successivi riusano
 quell'account e non ne creano altri.
+
+## Idempotenza dell'accredito
+
+`disponi_accredito` invia a Stripe la chiave `accredito_<prenotazione_id>`.
+Una transazione di accredito già registrata impedisce di avviare un nuovo
+transfer; richieste ripetute o concorrenti usano la stessa chiave, così Stripe
+restituisce lo stesso transfer. La tabella rende inoltre univoco il riferimento
+esterno del transfer. Se Stripe crea il transfer ma la registrazione nel DB
+fallisce, il retry deve riusare la stessa chiave entro il periodo di
+conservazione di Stripe (24 ore).
 
 ## Variabili d'ambiente
 
