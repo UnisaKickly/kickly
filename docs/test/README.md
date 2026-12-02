@@ -10,8 +10,8 @@ Qui ci sono le uniche fonti dei test del progetto:
 
 I test case sono decisi in progettazione, NON dedotti dal codice. L'esito atteso
 di un test si prende dalla TCS (e dal caso d'uso in `docs/rad/uc`), mai dal
-comportamento del codice. Se il codice richiede di cambiare un test case, si
-cambia prima il documento, nella stessa PR, e lo si dichiara nel template.
+comportamento del codice. I test case non si cambiano per adattarli al codice:
+e' il codice (e i test) ad adattarsi ai documenti.
 
 ## Cosa si testa (e cosa no)
 
