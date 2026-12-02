@@ -15,18 +15,20 @@ cambia prima il documento, nella stessa PR, e lo si dichiara nel template.
 
 ## Cosa si testa (e cosa no)
 
-- **Si scrivono solo test che corrispondono a un test case di TP e TCS.** Niente
-  test "in piu'" ideati da chi sviluppa o dall'agente: un test senza TC non entra
-  nella PR (neanche come test aggiuntivo o di regressione).
+- **Si scrivono solo test che corrispondono a un test case di TP e TCS.** I test
+  case sono 90 e sono gia' definiti: non se ne aggiungono, non si cambiano e non
+  si rinumerano. Niente test "in piu'" ideati da chi sviluppa o dall'agente: un
+  test senza TC non entra nella PR (neanche come test aggiuntivo o di regressione).
 - **I test case esistono solo per i requisiti ad alta priorita'** elencati nella
   sez. 4 del Test Plan: `RF_ACC_1`, `RF_ACC_2`, `RF_ACC_3`, `RF_LEG_1`, `RF_LEG_2`,
   `RF_PAR_1`, `RF_PAR_2`, `RF_PAR_3`, `RF_POS_1`, `RF_PAG_1`, `RF_PAG_2`, `RF_PAG_3`.
   I requisiti di media priorita' (`RF_ACC_4`, `RF_LEG_3`, `RF_PAG_4`, `RF_SS_1`,
   `RF_SS_2`, `RF_POS_2`, `RF_NOT_2`), le sole visualizzazioni (`RF_LEG_4`) e le
   notifiche automatiche (`RF_NOT_1`) non hanno test case e non si testano.
-- **Serve un caso nuovo?** Prima si aggiunge a TP e TCS (stesso id nei due file,
-  nella stessa PR) e si dichiara nel template; solo dopo si scrive il test. I
-  nuovi test case riguardano comunque solo i requisiti ad alta priorita' di sopra.
+- **Manca un caso, o l'oracolo sembra sbagliato, o il caso non e' eseguibile?** Ci
+  si adatta al documento: si testa quello che c'e' e lo si scrive nel ticket,
+  avvisando i PM. Non si aggiungono test case e non si modifica la TCS in una PR di
+  codice.
 - **Se il codice non rispetta l'oracolo** il test fallisce e si apre un Bug: non si
   cambia il test (ne' la TCS) per farlo passare.
 
@@ -41,8 +43,8 @@ Formato unico: **`TC_<g>.<f>_<n>`** (90 test case in totale).
   ricezione pagamento campo, `5.3` rimborso quote).
 - `n` e' il numero progressivo nella funzionalita'.
 - Esempio: `TC_3.2_5` e' il quinto test case dell'RSVP (RF_PAR_2).
-- Gli id non si inventano e non si rinumerano: se serve un test case nuovo si
-  aggiunge a Test Plan e TCS (stesso id nei due documenti) nella stessa PR.
+- Gli id non si inventano e non si rinumerano: l'insieme dei 90 test case e'
+  quello di Test Plan e TCS.
 
 ## Nome dei test
 

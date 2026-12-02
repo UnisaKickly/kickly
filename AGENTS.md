@@ -50,7 +50,7 @@ Sempre:
 - un test per ogni test case (TC) elencato nel ticket, con l'id in minuscolo e il punto sostituito da `_`
   nel nome del test (`TC_3.2_5` -> `tc_3_2_5_...`, regole in `docs/test/README.md`);
 - scrivi SOLO test che corrispondono a un TC di `docs/test/C12_TP.md` e `C12_TCS.md`, e solo per i requisiti
-  ad alta priorita' della sez. 4 del Test Plan: nessun test aggiuntivo; un caso nuovo va prima in TP e TCS (stesso id) nella stessa PR;
+  ad alta priorita' della sez. 4 del Test Plan: nessun test aggiuntivo e nessun TC nuovo: i 90 TC sono chiusi, ci si adatta al documento (se manca un caso o l'oracolo non torna, scrivilo nel ticket e fermati);
 - l'esito atteso di un test viene dal caso d'uso (`docs/rad/uc`), mai dal comportamento del codice;
 - se il codice richiede di cambiare un modello in `docs/`, aggiornalo nella STESSA PR e dichiaralo nel template.
 

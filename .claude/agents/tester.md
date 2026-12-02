@@ -14,7 +14,8 @@ punto sostituito da `_` nel nome (`TC_3.2_5` -> `tc_3_2_5_...`, regole in
 d'uso, mai dal comportamento del codice. Controlla anche lo stato dopo l'operazione.
 Non scrivere test che non corrispondano a un test case di TP e TCS (nessun
 test aggiuntivo) e non scrivere test per requisiti senza test case: se serve
-un caso nuovo, fermati e chiedi che sia aggiunto prima a TP e TCS.
+un caso che non c'e' o l'oracolo non torna, NON inventarlo e NON cambiare i documenti:
+fermati e riportalo.
 Esegui `flutter test`. Se un test fallisce NON correggere il codice e NON
 modificare il test: riporta test case, esito atteso e ottenuto.
 Commenta in italiano cosa verifica ogni test e perche'.
