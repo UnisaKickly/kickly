@@ -90,6 +90,18 @@ export interface Dipendenze {
   ) => Promise<void>;
 }
 
+/** Evento Stripe ricevuto dal webhook, dopo la verifica della firma. */
+interface EventoStripe {
+  id: string;
+  type: string;
+  data: {
+    object: Record<string, unknown>;
+  };
+}
+
+/** Intervallo massimo ammesso tra timestamp firmato e ricezione del webhook. */
+const TOLLERANZA_FIRMA_WEBHOOK_MS = 300_000;
+
 /**
  * Legge e valida la configurazione.
  *
@@ -145,6 +157,12 @@ export async function gestisciRichiesta(
   req: Request,
   dipendenze: Dipendenze,
 ): Promise<Response> {
+  // Stripe invia il webhook senza JWT utente: lo si instrada dalla firma prima
+  // della configurazione e dell'autenticazione usate dalle azioni dell'app.
+  if (req.method === "POST" && req.headers.has("stripe-signature")) {
+    return await gestisciWebhookStripe(req, dipendenze);
+  }
+
   const configurazione = leggiConfigurazione(dipendenze.env);
   if (configurazione === null) {
     console.error("pagamenti: configurazione non valida");
@@ -256,6 +274,211 @@ export async function gestisciRichiesta(
     );
     return rispondiErrore(500, "errore_interno", "errore interno", origine);
   }
+}
+
+/**
+ * Verifica e valida il webhook Stripe prima di qualunque accesso ai dati.
+ *
+ * Gli eventi non pertinenti vengono confermati senza scritture. Gli eventi di
+ * pagamento pertinenti restano non confermati finche' il successivo step non
+ * implementera' le transizioni atomiche di Transazione, Quota e Partita: la
+ * risposta 500 fa si' che Stripe li ritenti invece di perderli.
+ */
+async function gestisciWebhookStripe(
+  req: Request,
+  dipendenze: Dipendenze,
+): Promise<Response> {
+  const segreto = dipendenze.env("STRIPE_WEBHOOK_SECRET");
+  if (!segreto) {
+    console.error("pagamenti: segreto webhook non configurato");
+    return rispondiErrore(
+      500,
+      "configurazione_non_valida",
+      "configurazione webhook non valida",
+      null,
+    );
+  }
+
+  let corpoGrezzo: string;
+  try {
+    corpoGrezzo = await req.text();
+  } catch {
+    return erroreWebhookNonValido();
+  }
+
+  const intestazioneFirma = req.headers.get("stripe-signature");
+  if (
+    intestazioneFirma === null ||
+    !await verificaFirmaWebhook(
+      intestazioneFirma,
+      corpoGrezzo,
+      segreto,
+      dipendenze.adesso(),
+    )
+  ) {
+    return erroreWebhookNonValido();
+  }
+
+  let json: unknown;
+  try {
+    json = JSON.parse(corpoGrezzo);
+  } catch {
+    return erroreWebhookNonValido();
+  }
+  if (!eEventoStripe(json)) return erroreWebhookNonValido();
+
+  const oggetto = json.data.object;
+  if (
+    tipoEventoPagamento(json.type) &&
+    (oggetto.object !== "checkout.session" ||
+      typeof oggetto.id !== "string" ||
+      oggetto.id.length === 0)
+  ) {
+    return erroreWebhookNonValido();
+  }
+
+  // Una Checkout completata ma non pagata puo' ricevere in seguito l'evento
+  // asincrono di successo: non registrarla come versata in questa fase.
+  if (
+    json.type === "checkout.session.completed" &&
+    oggetto.payment_status !== "paid"
+  ) {
+    return rispondi(200, { ricevuto: true }, null);
+  }
+
+  if (!tipoEventoPagamento(json.type)) {
+    return rispondi(200, { ricevuto: true }, null);
+  }
+
+  // Non si conferma a Stripe un pagamento pertinente prima che siano disponibili
+  // gli aggiornamenti idempotenti della Transazione e della Quota.
+  console.error(
+    "pagamenti: elaborazione webhook in attesa dello step successivo",
+  );
+  return rispondiErrore(
+    500,
+    "errore_interno",
+    "elaborazione webhook non disponibile",
+    null,
+  );
+}
+
+/**
+ * Controlla la firma HMAC-SHA256 sul body originale e limita il riuso della
+ * firma a cinque minuti, come protezione da replay di richieste vecchie.
+ */
+async function verificaFirmaWebhook(
+  intestazione: string,
+  corpoGrezzo: string,
+  segreto: string,
+  adesso: Date,
+): Promise<boolean> {
+  const firma = leggiIntestazioneFirma(intestazione);
+  if (firma === null) return false;
+
+  const timestampMs = firma.timestamp * 1000;
+  if (
+    !Number.isSafeInteger(timestampMs) ||
+    Math.abs(adesso.getTime() - timestampMs) > TOLLERANZA_FIRMA_WEBHOOK_MS
+  ) {
+    return false;
+  }
+
+  const chiave = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(segreto),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const messaggio = new TextEncoder().encode(
+    `${firma.timestamp}.${corpoGrezzo}`,
+  );
+  for (const firmaEsadecimale of firma.firme) {
+    const bytesFirma = decodificaFirmaEsadecimale(firmaEsadecimale);
+    if (
+      await crypto.subtle.verify("HMAC", chiave, bytesFirma, messaggio)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Estrae il timestamp e le firme v1 da Stripe-Signature, rifiutando header
+ * incompleti o con timestamp duplicato.
+ */
+function leggiIntestazioneFirma(
+  intestazione: string,
+): { timestamp: number; firme: string[] } | null {
+  let timestamp: number | null = null;
+  const firme: string[] = [];
+  for (const elemento of intestazione.split(",")) {
+    const separatore = elemento.indexOf("=");
+    if (separatore < 1) continue;
+    const nome = elemento.slice(0, separatore).trim();
+    const valore = elemento.slice(separatore + 1).trim();
+    if (nome === "t") {
+      if (timestamp !== null || !/^\d+$/.test(valore)) return null;
+      timestamp = Number(valore);
+    } else if (nome === "v1" && /^[0-9a-f]{64}$/i.test(valore)) {
+      firme.push(valore);
+    }
+  }
+  if (
+    timestamp === null || !Number.isSafeInteger(timestamp) || firme.length === 0
+  ) {
+    return null;
+  }
+  return { timestamp, firme };
+}
+
+/** Converte una firma esadecimale gia' validata in un ArrayBuffer per Web Crypto. */
+function decodificaFirmaEsadecimale(firma: string): ArrayBuffer {
+  const byte = new Uint8Array(firma.length / 2);
+  for (let i = 0; i < byte.length; i++) {
+    byte[i] = Number.parseInt(firma.slice(i * 2, i * 2 + 2), 16);
+  }
+  return byte.buffer;
+}
+
+/** Verifica la struttura minima dell'envelope Stripe prima di leggerne i campi. */
+function eEventoStripe(valore: unknown): valore is EventoStripe {
+  if (typeof valore !== "object" || valore === null || Array.isArray(valore)) {
+    return false;
+  }
+  const evento = valore as Record<string, unknown>;
+  if (
+    typeof evento.id !== "string" || evento.id.length === 0 ||
+    typeof evento.type !== "string" || evento.type.length === 0 ||
+    typeof evento.data !== "object" || evento.data === null ||
+    Array.isArray(evento.data)
+  ) {
+    return false;
+  }
+  const dati = evento.data as Record<string, unknown>;
+  return typeof dati.object === "object" &&
+    dati.object !== null &&
+    !Array.isArray(dati.object);
+}
+
+/** Indica gli eventi Checkout che il successivo step dovra' applicare. */
+function tipoEventoPagamento(tipo: string): boolean {
+  return tipo === "checkout.session.completed" ||
+    tipo === "checkout.session.async_payment_succeeded" ||
+    tipo === "checkout.session.expired" ||
+    tipo === "checkout.session.async_payment_failed";
+}
+
+/** Risposta 400 uniforme per firma mancante/errata o payload non valido. */
+function erroreWebhookNonValido(): Response {
+  return rispondiErrore(
+    400,
+    "richiesta_non_valida",
+    "webhook non valido",
+    null,
+  );
 }
 
 /**
