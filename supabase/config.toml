@@ -400,6 +400,11 @@ deno_version = 2
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 
+# Il webhook Stripe si autentica tramite firma HMAC, non tramite JWT gateway;
+# le azioni client restano protette da db.auth.getUser(token).
+[functions.pagamenti]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

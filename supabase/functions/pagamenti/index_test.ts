@@ -1380,6 +1380,21 @@ Deno.test("webhook_senza_header_firma_stripe_rifiutato_con_401", async () => {
   assert.equal(ambiente.eventiWebhook.size, 0);
 });
 
+Deno.test("webhook_senza_header_autorizzazione_ne_firma_rifiutato_con_401_non_autenticato", async () => {
+  const ambiente = creaAmbiente();
+  const evento = creaEventoCheckout(
+    "evt_kck317_senza_autorizzazione_ne_firma",
+    "checkout.session.completed",
+  );
+
+  const { stato, json } = await chiamaWebhook(ambiente, evento, {
+    firma: null,
+  });
+
+  assert.equal(stato, 401);
+  assert.equal(json.codice, "non_autenticato");
+});
+
 Deno.test("webhook_pagamento_confermato_aggiorna_transazione_e_quota_senza_scrivere_partita", async () => {
   for (
     const tipo of [
