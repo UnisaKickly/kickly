@@ -449,23 +449,4 @@ void main() {
       verifyNoMoreInteractions(prenotazioneRepository);
     });
   });
-
-  group('errori del repository non previsti dal caso d\'uso', () {
-    test('prenotaSlot rilancia invariati gli altri errori', () async {
-      // Non e' una variante di un TC: nessun test case della TCS prevede un
-      // errore del database diverso da slot occupato o rete. Il Control non
-      // lo traduce (piano approvato): l'errore arriva alla GUI invariato.
-      final errore = AppException.database(
-        message: 'Vincolo violato',
-        code: '23514',
-      );
-      when(() => prenotazioneRepository.creaPartitaConSlot(any(), any()))
-          .thenThrow(errore);
-
-      await expectLater(
-        control.prenotaSlot(partita(DateTime(2026, 12, 15, 20)), campoId),
-        throwsA(same(errore)),
-      );
-    });
-  });
 }

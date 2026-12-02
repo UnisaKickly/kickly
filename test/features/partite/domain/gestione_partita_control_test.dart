@@ -445,26 +445,20 @@ void main() {
       test('tc_3_1_6_campoNonPiuDisponibile_nonMostraRiepilogo', () async {
         // Variante di TC_3.1_6, scelta DC2 "struttura non disponibile" del
         // Test Plan: il campo non c'e' piu' quando si legge la tariffa.
-        // Esito atteso (decisione dei PM): errore sul campo "campo" con il
-        // messaggio "Il campo selezionato non e' piu' disponibile"; nessuna
-        // partita creata.
+        // Esito atteso (UC_PAR_1 A1): slot non disponibile, senza
+        // alternative sul campo che non esiste piu'; nessun riepilogo e
+        // nessuna partita creata.
         when(() => campoRepository.getTariffa(campoMiloneSarno))
             .thenAnswer((_) async => null);
 
         await expectLater(
           richiedi(),
           throwsA(
-            isA<ParametriPartitaNonValidiException>()
-                .having(
-                  (e) => e.campo,
-                  'campo',
-                  ParametriPartitaNonValidiException.campoCampo,
-                )
-                .having(
-                  (e) => e.message,
-                  'message',
-                  "Il campo selezionato non e' piu' disponibile",
-                ),
+            isA<SlotNonDisponibileException>().having(
+              (e) => e.slotAlternativi,
+              'slotAlternativi',
+              isEmpty,
+            ),
           ),
         );
         verifyNever(
@@ -677,6 +671,58 @@ void main() {
         verifyNever(
           () => prenotazioneRepository.creaPartitaConSlot(any(), any()),
         );
+      });
+    });
+
+    group('confini delle scelte di TC_3.1_1 e TC_3.1_8', () {
+      test('tc_3_1_1_dataUgualeAdesso_bloccaCreazione', () async {
+        // Variante di TC_3.1_1, confine della scelta DT2 "data/ora nel
+        // passato": la partita inizia esattamente adesso (02/12/2026 12:00).
+        // Esito atteso (D7): non e' una data futura; errore sul campo
+        // "dataOra" con il messaggio della data passata, nessun repository
+        // chiamato.
+        await expectLater(
+          richiedi(dataOra: adesso),
+          erroreSulCampo(
+            ParametriPartitaNonValidiException.campoDataOra,
+            'Seleziona una data e un orario futuri validi.',
+          ),
+        );
+        verificaNessunAccessoAiRepository();
+      });
+
+      test('tc_3_1_8_anticipoEsattamenteTreOre_riepilogoMostrato', () async {
+        // Variante di TC_3.1_8, confine tra DT2 "troppo ravvicinata" e DT1
+        // "data e ora future valide": la partita inizia esattamente 3 ore
+        // dopo adesso (02/12/2026 15:00), slot libero, Campo Milone Sarno
+        // (60,00 €), 5vs5, 10 partecipanti, Pubblica.
+        // Esito atteso (decisione E, UC_PAR_1 passo 3): anticipo minimo
+        // rispettato; riepilogo con quota individuale 6,00 €.
+        final riepilogo = await control.richiediRiepilogo(
+          dataOra: adesso.add(const Duration(hours: 3)),
+          campoId: campoMiloneSarno,
+          tipologia: '5vs5',
+          numPartecipantiRichiesti: 10,
+          privacy: PrivacyPartita.pubblica,
+        );
+        expect(riepilogo.quotaIndividuale, 6.00);
+      });
+
+      test('tc_3_1_8_trentaPartecipanti_riepilogoMostrato', () async {
+        // Variante di TC_3.1_8, confine superiore della scelta NP1 "numero
+        // valido coerente con la tipologia": 30 partecipanti per il 5vs5
+        // (massimo della decisione F), 15/12/2026 20:00, slot libero, Campo
+        // Milone Sarno (60,00 €), Pubblica.
+        // Esito atteso (UC_PAR_1 passo 3, D25): riepilogo con quota
+        // individuale 60,00 / 30 = 2,00 €.
+        final riepilogo = await control.richiediRiepilogo(
+          dataOra: DateTime(2026, 12, 15, 20),
+          campoId: campoMiloneSarno,
+          tipologia: '5vs5',
+          numPartecipantiRichiesti: 30,
+          privacy: PrivacyPartita.pubblica,
+        );
+        expect(riepilogo.quotaIndividuale, 2.00);
       });
     });
   });

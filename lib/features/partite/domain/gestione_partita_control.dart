@@ -101,11 +101,10 @@ class GestionePartitaControl {
       parametri.campoId,
     );
     if (tariffaOraria == null) {
-      // Il campo e' stato rimosso dopo la scelta nel form.
-      throw ParametriPartitaNonValidiException(
-        campo: ParametriPartitaNonValidiException.campoCampo,
-        message: "Il campo selezionato non e' piu' disponibile",
-      );
+      // Il campo e' stato rimosso dopo la verifica dello slot: struttura non
+      // disponibile (UC_PAR_1 A1, scelta DC2), la stessa eccezione di
+      // verificaSlot per un campo che non c'e' piu'.
+      throw SlotNonDisponibileException(const []);
     }
     return (
       tariffaOraria: tariffaOraria,
