@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/app_exception.dart';
 import '../../../core/provider/autenticazione_provider.dart';
+import '../domain/account_repository.dart';
 import '../domain/autenticazione_control.dart';
 import '../../../core/theme/tema_kickly.dart';
 
@@ -73,6 +74,12 @@ class _FormLoginState extends State<FormLogin> {
         }
       });
     } on AppException catch (errore) {
+      if (errore.code == AccountRepository.codiceEmailNonValida) {
+        // Email con formato errato: errore sul campo Email (TC_1.3_1,
+        // KCK-327).
+        _mostraErrore(() => _erroreEmail = errore.message);
+        return;
+      }
       // CredenzialiNonCorretteException ("Email o password non corretti",
       // D16), rete o altro: ogni AppException ha gia' il messaggio per
       // l'utente.

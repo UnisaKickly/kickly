@@ -10,6 +10,7 @@
 import '../../../core/errors/app_exception.dart';
 import 'account.dart';
 import 'account_repository.dart';
+import 'validatore_email.dart';
 
 /// Credenziali rifiutate: email non registrata o password errata.
 ///
@@ -82,7 +83,8 @@ class AutenticazioneControl {
   /// La GUI usa l'Account restituito per la schermata successiva: la
   /// Dashboard se l'onboarding e' completato (TF_ACC_10), altrimenti la
   /// ripresa dell'onboarding (UC_ACC_1 E3, gestita da RegistrazioneControl).
-  /// Lancia [CampoObbligatorioException] se email o password sono vuote e
+  /// Lancia [CampoObbligatorioException] se email o password sono vuote,
+  /// un'AppException `email_non_valida` se l'email non ha il formato giusto e
   /// [CredenzialiNonCorretteException] se le credenziali sono rifiutate; gli
   /// altri errori (es. rete) arrivano come AppException del repository.
   Future<Account> login(String email, String password) async {
@@ -92,6 +94,9 @@ class AutenticazioneControl {
     if (emailPulita.isEmpty) {
       throw CampoObbligatorioException(CampoObbligatorioException.email);
     }
+    // Email con formato errato: errore prima di chiamare il servizio di
+    // autenticazione (TC_1.3_1, KCK-327).
+    validaEmail(emailPulita);
     if (password.isEmpty) {
       throw CampoObbligatorioException(CampoObbligatorioException.password);
     }

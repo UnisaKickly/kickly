@@ -376,8 +376,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
+      // Messaggio aggiornato alla regola del Test Plan (KCK-360, D28).
       find.text(
-        'La password deve avere almeno 8 caratteri, una lettera e un numero',
+        'La password deve avere almeno 8 caratteri, una maiuscola e un numero',
       ),
       findsOneWidget,
     );
