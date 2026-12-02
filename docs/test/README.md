@@ -13,6 +13,23 @@ di un test si prende dalla TCS (e dal caso d'uso in `docs/rad/uc`), mai dal
 comportamento del codice. Se il codice richiede di cambiare un test case, si
 cambia prima il documento, nella stessa PR, e lo si dichiara nel template.
 
+## Cosa si testa (e cosa no)
+
+- **Si scrivono solo test che corrispondono a un test case di TP e TCS.** Niente
+  test "in piu'" ideati da chi sviluppa o dall'agente: un test senza TC non entra
+  nella PR (neanche come test aggiuntivo o di regressione).
+- **I test case esistono solo per i requisiti ad alta priorita'** elencati nella
+  sez. 4 del Test Plan: `RF_ACC_1`, `RF_ACC_2`, `RF_ACC_3`, `RF_LEG_1`, `RF_LEG_2`,
+  `RF_PAR_1`, `RF_PAR_2`, `RF_PAR_3`, `RF_POS_1`, `RF_PAG_1`, `RF_PAG_2`, `RF_PAG_3`.
+  I requisiti di media priorita' (`RF_ACC_4`, `RF_LEG_3`, `RF_PAG_4`, `RF_SS_1`,
+  `RF_SS_2`, `RF_POS_2`, `RF_NOT_2`), le sole visualizzazioni (`RF_LEG_4`) e le
+  notifiche automatiche (`RF_NOT_1`) non hanno test case e non si testano.
+- **Serve un caso nuovo?** Prima si aggiunge a TP e TCS (stesso id nei due file,
+  nella stessa PR) e si dichiara nel template; solo dopo si scrive il test. I
+  nuovi test case riguardano comunque solo i requisiti ad alta priorita' di sopra.
+- **Se il codice non rispetta l'oracolo** il test fallisce e si apre un Bug: non si
+  cambia il test (ne' la TCS) per farlo passare.
+
 ## Id dei test case
 
 Formato unico: **`TC_<g>.<f>_<n>`** (90 test case in totale).
