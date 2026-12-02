@@ -8,7 +8,6 @@
 
 import assert from "node:assert/strict";
 import {
-  type DatiPrenotazioneAccredito,
   type DatiQuota,
   type Dipendenze,
   gestisciRichiesta,
@@ -17,13 +16,9 @@ import {
 
 const GIOCATORE = "giocatore-1";
 const ALTRO_GIOCATORE = "giocatore-2";
-const ORGANIZZATORE = "organizzatore-1";
 const GESTORE = "gestore-1";
 /** uuid fittizio: crea_pagamento accetta solo quota_id in formato uuid. */
 const QUOTA = "00000000-0000-4000-8000-000000000001";
-const PRENOTAZIONE = "00000000-0000-4000-8000-000000000002";
-const GESTORE_CAMPO = "gestore-campo-1";
-const ACCOUNT_STRIPE_GESTORE = "acct_test_gestore";
 const PARTITA = "partita-1";
 const CHIAVE_TEST = "sk_test_finta";
 
@@ -63,20 +58,6 @@ interface Ambiente {
     dataEsito?: Date;
   })[];
   sessioni: Map<string, { status: string; url: string }>;
-  transferStripeIds: string[];
-  accrediti: {
-    id: string;
-    prenotazioneId: string;
-    gestoreCampoId: string;
-    importo: number;
-    stato: string;
-    riferimentoEsterno: string;
-  }[];
-  prenotazione: DatiPrenotazioneAccredito | null;
-  tutteQuoteVersate: boolean;
-  partecipantiConfermati: Set<string>;
-  lettureAccreditiPrenotazione: number;
-  verificheQuote: number;
   gestori: Map<string, string | null>;
   guasti: Map<string, Guasto>;
   /** Orologio iniettato in Dipendenze.adesso: i test lo spostano a mano. */
@@ -99,8 +80,6 @@ function avanzaMinuti(ambiente: Ambiente, minuti: number): void {
 function creaAmbiente(opzioni: {
   env?: Record<string, string>;
   quota?: Partial<DatiQuota> | null;
-  prenotazione?: Partial<DatiPrenotazioneAccredito> | null;
-  tutteQuoteVersate?: boolean;
   gestori?: [string, string | null][];
 } = {}): Ambiente {
   const env = opzioni.env ?? ENV_VALIDO;
@@ -120,22 +99,6 @@ function creaAmbiente(opzioni: {
     richiesteStripe: [],
     transazioni: [],
     sessioni: new Map(),
-    transferStripeIds: [],
-    accrediti: [],
-    prenotazione: opzioni.prenotazione === null ? null : {
-      id: PRENOTAZIONE,
-      partitaId: PARTITA,
-      nettoGestore: "57.00",
-      statoPartita: "Completa",
-      organizzatoreId: ORGANIZZATORE,
-      gestoreCampoId: GESTORE_CAMPO,
-      idAccountPagamenti: ACCOUNT_STRIPE_GESTORE,
-      ...opzioni.prenotazione,
-    },
-    tutteQuoteVersate: opzioni.tutteQuoteVersate ?? true,
-    partecipantiConfermati: new Set([GIOCATORE]),
-    lettureAccreditiPrenotazione: 0,
-    verificheQuote: 0,
     gestori: new Map(opzioni.gestori ?? []),
     guasti: new Map(),
     orologio: { adesso: INIZIO },
@@ -215,11 +178,6 @@ function creaAmbiente(opzioni: {
       corpo = { id: `acct_test_${contatore}` };
     } else if (metodo === "POST" && percorso === "/account_links") {
       corpo = { url: "https://connect.stripe.test/onboarding" };
-    } else if (metodo === "POST" && percorso === "/transfers") {
-      contatore += 1;
-      const id = `tr_test_${contatore}`;
-      ambiente.transferStripeIds.push(id);
-      corpo = { id };
     } else {
       return Promise.resolve(Response.json({}, { status: 404 }));
     }
@@ -278,43 +236,14 @@ function creaAmbiente(opzioni: {
       ambiente.gestori.set(id, idAccount);
       return Promise.resolve();
     },
-    leggiPrenotazioneAccredito: (id) =>
-      Promise.resolve(
-        ambiente.prenotazione?.id === id ? ambiente.prenotazione : null,
-      ),
-    utentePartecipanteConfermato: (partitaId, accountId) =>
-      Promise.resolve(
-        partitaId === PARTITA &&
-          ambiente.partecipantiConfermati.has(accountId),
-      ),
-    tutteLeQuoteVersate: () => {
-      ambiente.verificheQuote += 1;
-      return Promise.resolve(ambiente.tutteQuoteVersate);
-    },
-    leggiAccreditiPrenotazione: (id) => {
-      ambiente.lettureAccreditiPrenotazione += 1;
-      return Promise.resolve(
-        ambiente.accrediti
-          .filter((accredito) => accredito.prenotazioneId === id)
-          .map(({ id, stato, riferimentoEsterno }) => ({
-            id,
-            stato,
-            riferimentoEsterno,
-          })),
-      );
-    },
-    creaTransazioneAccredito: (dati) => {
-      const conflitto = ambiente.accrediti.some((accredito) =>
-        accredito.riferimentoEsterno === dati.riferimentoEsterno
-      );
-      if (conflitto) return Promise.resolve("conflitto" as const);
-      ambiente.accrediti.push({
-        id: `ac-${ambiente.accrediti.length + 1}`,
-        stato: "completata",
-        ...dati,
-      });
-      return Promise.resolve("creata" as const);
-    },
+    // disponi_accredito (RF_PAG_2): i test di questa azione sono i TC_5.2 di
+    // sistema e di unita' del Test Plan, non test Deno; qui basta che
+    // l'oggetto rispetti l'interfaccia Dipendenze.
+    leggiPrenotazioneAccredito: () => Promise.resolve(null),
+    utentePartecipanteConfermato: () => Promise.resolve(false),
+    tutteLeQuoteVersate: () => Promise.resolve(false),
+    leggiAccreditiPrenotazione: () => Promise.resolve([]),
+    creaTransazioneAccredito: () => Promise.resolve("creata" as const),
   };
   return ambiente;
 }
@@ -344,17 +273,9 @@ async function chiama(
 }
 
 const PAGA = { azione: "crea_pagamento", quota_id: QUOTA };
-const ACCREDITA = {
-  azione: "disponi_accredito",
-  prenotazione_id: PRENOTAZIONE,
-};
 const sessioniCreate = (a: Ambiente) =>
   a.richiesteStripe.filter((r) =>
     r.metodo === "POST" && r.percorso === "/checkout/sessions"
-  );
-const transferCreati = (a: Ambiente) =>
-  a.richiesteStripe.filter((r) =>
-    r.metodo === "POST" && r.percorso === "/transfers"
   );
 
 // --- crea_pagamento: importo, idempotenza, errori Stripe (verifiche del ticket) ---
@@ -778,198 +699,6 @@ Deno.test("sessione_contiene_metadata_quota_id_e_transfer_group_partita", async 
   assert.equal(parametri.get("payment_intent_data[transfer_group]"), PARTITA);
   assert.equal(parametri.get("success_url"), ENV_VALIDO.STRIPE_SUCCESS_URL);
   assert.equal(parametri.get("cancel_url"), ENV_VALIDO.STRIPE_CANCEL_URL);
-});
-
-// --- disponi_accredito: netto, idempotenza ed errori (RF_PAG_2) ---
-
-// TC_5.2_4: tutte le quote risultano versate e l'account del Gestore è valido.
-// Atteso: viene disposto l'accredito netto di 57,00 euro.
-Deno.test("tc_5_2_4_importo_netto_gestore_letto_dal_server", async () => {
-  const ambiente = creaAmbiente();
-
-  const { stato, json } = await chiama(ambiente, {
-    ...ACCREDITA,
-    importo: 1,
-  });
-
-  assert.equal(stato, 200);
-  assert.equal(json.esito, "accredito_disposto");
-  const [richiesta] = transferCreati(ambiente);
-  assert.equal(richiesta.parametri.get("amount"), "5700");
-  assert.equal(richiesta.parametri.get("currency"), "eur");
-  assert.equal(
-    richiesta.parametri.get("destination"),
-    ACCOUNT_STRIPE_GESTORE,
-  );
-  assert.equal(richiesta.parametri.get("transfer_group"), PARTITA);
-  assert.equal(
-    richiesta.idempotenza,
-    `accredito_${PRENOTAZIONE}`,
-  );
-  assert.equal(ambiente.accrediti.length, 1);
-  assert.equal(ambiente.accrediti[0].importo, 57);
-  assert.equal(ambiente.accrediti[0].riferimentoEsterno, "tr_test_1");
-});
-
-Deno.test("accrediti_concorrenti_non_creano_un_secondo_transfer", async () => {
-  const ambiente = creaAmbiente();
-
-  const risultati = await Promise.all([
-    chiama(ambiente, ACCREDITA),
-    chiama(ambiente, ACCREDITA),
-  ]);
-
-  assert.deepEqual(
-    risultati.map((risultato) => risultato.stato).sort(),
-    [200, 409],
-  );
-  assert.deepEqual(ambiente.transferStripeIds, ["tr_test_1"]);
-  assert.equal(transferCreati(ambiente).length, 2);
-  assert.deepEqual(
-    transferCreati(ambiente).map((richiesta) => richiesta.idempotenza),
-    [`accredito_${PRENOTAZIONE}`, `accredito_${PRENOTAZIONE}`],
-  );
-  assert.equal(ambiente.accrediti.length, 1);
-});
-
-// TC_5.2_1: una quota della partita non risulta versata.
-// Atteso: l'accredito è rifiutato e non viene chiamato Stripe.
-Deno.test("tc_5_2_1_quote_incomplete_nessun_accredito", async () => {
-  const ambiente = creaAmbiente({ tutteQuoteVersate: false });
-
-  const { stato, json } = await chiama(ambiente, ACCREDITA);
-
-  assert.equal(stato, 409);
-  assert.equal(json.codice, "quote_non_versate");
-  assert.equal(transferCreati(ambiente).length, 0);
-  assert.equal(ambiente.accrediti.length, 0);
-});
-
-Deno.test("tc_5_2_2_account_gestore_non_collegato_nessun_accredito", async () => {
-  const ambiente = creaAmbiente({
-    prenotazione: { idAccountPagamenti: null },
-  });
-
-  const { stato, json } = await chiama(ambiente, ACCREDITA);
-
-  assert.equal(stato, 409);
-  assert.equal(json.codice, "gestore_non_collegato");
-  assert.equal(transferCreati(ambiente).length, 0);
-  assert.equal(ambiente.accrediti.length, 0);
-});
-
-Deno.test("tc_5_2_3_stripe_non_disponibile_nessun_accredito", async () => {
-  const ambiente = creaAmbiente();
-  ambiente.guasti.set("POST /transfers", { stato: 500 });
-
-  const { stato, json } = await chiama(ambiente, ACCREDITA);
-
-  assert.equal(stato, 502);
-  assert.equal(json.codice, "servizio_pagamento_non_disponibile");
-  assert.equal(ambiente.transferStripeIds.length, 0);
-  assert.equal(ambiente.accrediti.length, 0);
-});
-
-// TC_5.2_2: il Gestore ha un account collegato, ma Stripe lo rifiuta perché
-// non è abilitato a ricevere trasferimenti.
-// Atteso: nessun accredito risulta disposto o registrato.
-Deno.test("tc_5_2_2_account_gestore_non_abilitato_nessun_accredito", async () => {
-  const ambiente = creaAmbiente();
-  ambiente.guasti.set("POST /transfers", {
-    stato: 400,
-    codice: "account_invalid",
-  });
-
-  const { stato, json } = await chiama(ambiente, ACCREDITA);
-
-  assert.equal(stato, 502);
-  assert.equal(json.codice, "servizio_pagamento_non_disponibile");
-  assert.equal(ambiente.transferStripeIds.length, 0);
-  assert.equal(ambiente.accrediti.length, 0);
-});
-
-// TC_5.2_3: la comunicazione con Stripe si interrompe durante la richiesta.
-// Atteso: l'accredito non risulta disposto né registrato.
-Deno.test("tc_5_2_3_comunicazione_stripe_interrotta_nessun_accredito", async () => {
-  const ambiente = creaAmbiente();
-  ambiente.guasti.set("POST /transfers", "rete");
-
-  const { stato, json } = await chiama(ambiente, ACCREDITA);
-
-  assert.equal(stato, 502);
-  assert.equal(json.codice, "servizio_pagamento_non_disponibile");
-  assert.equal(ambiente.transferStripeIds.length, 0);
-  assert.equal(ambiente.accrediti.length, 0);
-});
-
-// TC_5.2_3: Stripe risponde rifiutando il trasferimento per fondi insufficienti.
-// Atteso: il rifiuto non viene registrato come accredito disposto.
-Deno.test("tc_5_2_3_stripe_rifiuta_trasferimento_nessun_accredito", async () => {
-  const ambiente = creaAmbiente();
-  ambiente.guasti.set("POST /transfers", {
-    stato: 400,
-    codice: "balance_insufficient",
-  });
-
-  const { stato, json } = await chiama(ambiente, ACCREDITA);
-
-  assert.equal(stato, 502);
-  assert.equal(json.codice, "servizio_pagamento_non_disponibile");
-  assert.equal(ambiente.transferStripeIds.length, 0);
-  assert.equal(ambiente.accrediti.length, 0);
-});
-
-// Un utente autenticato senza legami con la partita non può avviare il transfer.
-// Il controllo deve interrompersi prima della verifica quote e di qualsiasi
-// chiamata a Stripe.
-Deno.test("accredito_rifiutato_403_se_utente_non_associato_alla_partita", async () => {
-  const ambiente = creaAmbiente();
-
-  const { stato, json } = await chiama(
-    ambiente,
-    ACCREDITA,
-    ALTRO_GIOCATORE,
-  );
-
-  assert.equal(stato, 403);
-  assert.equal(json.codice, "attore_non_autorizzato");
-  assert.equal(ambiente.lettureAccreditiPrenotazione, 0);
-  assert.equal(ambiente.verificheQuote, 0);
-  assert.equal(ambiente.transferStripeIds.length, 0);
-  assert.equal(ambiente.accrediti.length, 0);
-});
-
-// Organizzatore e Gestore proprietario del campo sono attori autorizzati anche
-// senza una partecipazione confermata.
-Deno.test("accredito_autorizzato_per_organizzatore_e_gestore_del_campo", async () => {
-  for (const accountId of [ORGANIZZATORE, GESTORE_CAMPO]) {
-    const ambiente = creaAmbiente();
-
-    const { stato, json } = await chiama(ambiente, ACCREDITA, accountId);
-
-    assert.equal(stato, 200);
-    assert.equal(json.esito, "accredito_disposto");
-    assert.equal(ambiente.accrediti.length, 1);
-  }
-});
-
-Deno.test("accredito_gia_disposto_non_richiede_un_nuovo_transfer", async () => {
-  const ambiente = creaAmbiente();
-  ambiente.accrediti.push({
-    id: "accredito-esistente",
-    prenotazioneId: PRENOTAZIONE,
-    gestoreCampoId: GESTORE_CAMPO,
-    importo: 57,
-    stato: "completata",
-    riferimentoEsterno: "tr_test_esistente",
-  });
-
-  const { stato, json } = await chiama(ambiente, ACCREDITA);
-
-  assert.equal(stato, 409);
-  assert.equal(json.codice, "accredito_gia_disposto");
-  assert.equal(transferCreati(ambiente).length, 0);
-  assert.equal(ambiente.accrediti.length, 1);
 });
 
 // --- CORS ---
