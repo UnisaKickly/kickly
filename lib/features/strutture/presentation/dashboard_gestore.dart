@@ -80,6 +80,30 @@ class DashboardGestore extends StatelessWidget {
   }
 }
 
+/// Ricarica i dati quando la scheda torna visibile.
+///
+/// La shell del Gestore mantiene in vita le schede gia' aperte (come quella
+/// del Giocatore): senza questo, dopo aver modificato un campo la Home e
+/// "Prenotazioni" continuerebbero a mostrare i valori vecchi. Una scheda non
+/// selezionata e' sotto un `TickerMode` disattivato: quando torna attivo si
+/// rileggono i dati senza mostrare di nuovo il caricamento.
+mixin _RicaricaQuandoVisibile<T extends StatefulWidget> on State<T> {
+  bool _eraVisibile = true;
+
+  /// Rilegge i dati senza sostituire la schermata con il caricamento.
+  Future<void> ricaricaInSilenzio();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool visibile = TickerMode.valuesOf(context).enabled;
+    if (visibile && !_eraVisibile) {
+      ricaricaInSilenzio();
+    }
+    _eraVisibile = visibile;
+  }
+}
+
 /// Importo in euro con notazione italiana.
 String _euro(double importo) =>
     '€ ${importo.toStringAsFixed(2).replaceAll('.', ',')}';
@@ -158,7 +182,8 @@ class _Home extends ConsumerStatefulWidget {
   ConsumerState<_Home> createState() => _HomeState();
 }
 
-class _HomeState extends ConsumerState<_Home> {
+class _HomeState extends ConsumerState<_Home>
+    with _RicaricaQuandoVisibile<_Home> {
   GestoreCampo? _gestore;
   List<Campo> _campi = const [];
   List<Transazione> _movimenti = const [];
@@ -175,10 +200,14 @@ class _HomeState extends ConsumerState<_Home> {
     _carica();
   }
 
+  @override
+  Future<void> ricaricaInSilenzio() => _carica(silenzioso: true);
+
   /// Legge account, campi e accrediti del Gestore e aggiorna la schermata.
-  Future<void> _carica() async {
+  /// Con [silenzioso] i dati gia' mostrati restano visibili durante la lettura.
+  Future<void> _carica({bool silenzioso = false}) async {
     setState(() {
-      _caricamento = true;
+      _caricamento = !silenzioso;
       _errore = null;
     });
     try {
@@ -860,7 +889,8 @@ class _Accrediti extends ConsumerStatefulWidget {
   ConsumerState<_Accrediti> createState() => _AccreditiState();
 }
 
-class _AccreditiState extends ConsumerState<_Accrediti> {
+class _AccreditiState extends ConsumerState<_Accrediti>
+    with _RicaricaQuandoVisibile<_Accrediti> {
   List<Transazione>? _movimenti;
   double _accreditato = 0;
   double _inAttesa = 0;
@@ -871,6 +901,9 @@ class _AccreditiState extends ConsumerState<_Accrediti> {
     super.initState();
     _carica();
   }
+
+  @override
+  Future<void> ricaricaInSilenzio() => _carica();
 
   /// Legge il riepilogo degli accrediti dal Control.
   Future<void> _carica() async {
