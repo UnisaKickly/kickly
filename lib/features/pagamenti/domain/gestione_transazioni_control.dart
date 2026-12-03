@@ -245,6 +245,16 @@ class GestioneTransazioniControl {
     await gatewayPagamenti.disponiAccredito(prenotazioneId);
   }
 
+  /// Rimborsa ai Giocatori le quote gia' versate della partita annullata
+  /// [partitaId] (RF_PAG_3 RimborsoQuote, D6).
+  ///
+  /// La chiama GestionePartitaControl.gestisciAnnullamento (dipendenza
+  /// ammessa Partite -> Pagamenti di component.puml). In KCK-321 c'e' solo
+  /// la firma, concordata perche' l'annullamento possa chiedere il rimborso:
+  /// la logica (quote versate, GatewayPagamenti, Edge Function `pagamenti`)
+  /// la scrive KCK-323, che dipende da KCK-321.
+  Future<void> rimborsaQuote(String partitaId) async {}
+
   /// Consulta gli accrediti del Gestore del Campo per la DashboardGestore.
   ///
   /// Non modifica transazioni: restituisce soltanto i dati letti dal repository.
