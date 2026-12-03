@@ -101,6 +101,33 @@ class DoppioAccreditoException extends AppException {
       );
 }
 
+/// Nessuna quota versata da rimborsare per la partita annullata (RF_PAG_3,
+/// scelta PQV1 del Test Plan, TC_5.3_2): non parte nessun rimborso.
+///
+/// GestionePartitaControl.gestisciAnnullamento la ignora: l'annullamento di
+/// una partita senza pagamenti e' comunque riuscito.
+class NessunaQuotaVersataException extends AppException {
+  /// Crea l'errore leggibile per l'utente.
+  NessunaQuotaVersataException()
+    : super(
+        message: 'Nessuna quota versata da rimborsare per questa partita.',
+        code: 'nessuna_quota_versata',
+      );
+}
+
+/// Il fornitore esterno ha rifiutato il rimborso o non e' raggiungibile
+/// (RF_PAG_3, scelta ERM1 del Test Plan, TC_5.3_3): le quote non ancora
+/// rimborsate restano versate e il rimborso si puo' ritentare.
+class RimborsoNonRiuscitoException extends AppException {
+  /// Crea l'errore leggibile per l'utente.
+  RimborsoNonRiuscitoException({super.originalError, super.stackTrace})
+    : super(
+        message:
+            'Il rimborso delle quote non e\' riuscito. Riprova piu\' tardi.',
+        code: 'rimborso_non_riuscito',
+      );
+}
+
 /// Coordina il pagamento delle quote e la disposizione degli accrediti.
 ///
 /// Le Edge Functions e il webhook mantengono autorita' su transazioni e
@@ -241,14 +268,37 @@ class GestioneTransazioniControl {
   }
 
   /// Rimborsa ai Giocatori le quote gia' versate della partita annullata
-  /// [partitaId] (RF_PAG_3 RimborsoQuote, D6).
+  /// [partitaId] (RF_PAG_3 RimborsoQuote, D6) e restituisce quante quote e
+  /// quale totale sono stati rimborsati.
   ///
   /// La chiama GestionePartitaControl.gestisciAnnullamento (dipendenza
-  /// ammessa Partite -> Pagamenti di component.puml). In KCK-321 c'e' solo
-  /// la firma, concordata perche' l'annullamento possa chiedere il rimborso:
-  /// la logica (quote versate, GatewayPagamenti, Edge Function `pagamenti`)
-  /// la scrive KCK-323, che dipende da KCK-321.
-  Future<void> rimborsaQuote(String partitaId) async {}
+  /// ammessa Partite -> Pagamenti di component.puml). Il Control non scrive
+  /// su quote o transazioni: rimborso su Stripe, Transazioni `rimborso` e
+  /// quote `rimborsata` li fa la Edge Function `pagamenti` tramite
+  /// [GatewayPagamenti.disponiRimborso] (DG1, D26). Qui si traducono i
+  /// codici del server:
+  /// - `nessuna_quota_versata` -> [NessunaQuotaVersataException] (PQV1);
+  /// - `rimborso_rifiutato`, `servizio_pagamento_non_disponibile` ->
+  ///   [RimborsoNonRiuscitoException] (ERM1);
+  /// - ogni altro errore si rilancia invariato.
+  Future<EsitoRimborso> rimborsaQuote(String partitaId) async {
+    try {
+      return await gatewayPagamenti.disponiRimborso(partitaId);
+    } on AppException catch (errore, stackTrace) {
+      switch (errore.code) {
+        case 'nessuna_quota_versata':
+          throw NessunaQuotaVersataException();
+        case 'rimborso_rifiutato':
+        case 'servizio_pagamento_non_disponibile':
+          throw RimborsoNonRiuscitoException(
+            originalError: errore,
+            stackTrace: stackTrace,
+          );
+        default:
+          rethrow;
+      }
+    }
+  }
 
   /// Consulta gli accrediti del Gestore del Campo per la DashboardGestore.
   ///

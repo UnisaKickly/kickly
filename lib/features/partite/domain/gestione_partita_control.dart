@@ -229,7 +229,9 @@ class GestionePartitaControl {
   /// 2. fa liberare lo slot da PrenotazioneControl;
   /// 3. se la partita era Completa o Confermata chiede il rimborso delle
   ///    quote versate a GestioneTransazioniControl (le quote nascono solo a
-  ///    Completa, D25; scelta QV2 del Test Plan solo con PROPERTY_SA_PAG).
+  ///    Completa, D25; scelta QV2 del Test Plan solo con PROPERTY_SA_PAG);
+  ///    se il server non trova quote versate l'annullamento resta riuscito
+  ///    ([NessunaQuotaVersataException] si ignora, TC_5.3_2).
   /// Gli errori dei repository (es. rete) si propagano alla GUI.
   Future<void> gestisciAnnullamento(
     String partitaId,
@@ -245,7 +247,13 @@ class GestionePartitaControl {
     await prenotazioneControl.liberaSlot(partita.id);
     if (partita.stato == StatoPartita.completa ||
         partita.stato == StatoPartita.confermata) {
-      await gestioneTransazioniControl.rimborsaQuote(partita.id);
+      try {
+        await gestioneTransazioniControl.rimborsaQuote(partita.id);
+      } on NessunaQuotaVersataException {
+        // Partita senza quote versate: l'annullamento e' riuscito e non
+        // parte nessun rimborso (TC_5.3_2, KCK-323). Gli altri errori del
+        // rimborso (es. RimborsoNonRiuscitoException) arrivano alla GUI.
+      }
     }
   }
 
