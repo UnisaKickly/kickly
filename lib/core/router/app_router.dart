@@ -18,6 +18,7 @@ import '../../features/utenza/domain/registrazione_control.dart';
 import '../../features/utenza/presentation/form_onboarding.dart';
 import '../../features/utenza/presentation/form_player_card.dart';
 import '../../features/utenza/presentation/impostazioni_account.dart';
+import '../../features/voto_notifiche/presentation/form_voto_mvp.dart';
 
 /// Espone lo stato minimo di autenticazione richiesto dal router.
 ///
@@ -69,6 +70,7 @@ class AppRouter {
            final bool nellaZonaAutenticata =
                state.matchedLocation == '/dashboard' ||
                state.matchedLocation == '/impostazioni-account' ||
+               state.matchedLocation.startsWith('/partite/') ||
                state.matchedLocation.startsWith('/leghe') ||
                // Link d'invito (KCK-312): per unirsi serve un Giocatore
                // autenticato; senza sessione si torna all'inizio.
@@ -156,6 +158,12 @@ class AppRouter {
              path: '/dashboard',
              builder: (BuildContext context, GoRouterState state) =>
                  const Dashboard(),
+           ),
+           // Voto MVP di una partita conclusa (KCK-319, UC_MVP_1).
+           GoRoute(
+             path: '/partite/:id/voto-mvp',
+             builder: (BuildContext context, GoRouterState state) =>
+                 FormVotoMVP(partitaId: state.pathParameters['id']!),
            ),
            // Sezione Leghe (KCK-249, NP_GIO_2): VistaLeghe -> FormLega ->
            // DashboardLega. `/leghe/nuova` sta prima di `/leghe/:id`, cosi'
