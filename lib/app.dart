@@ -1,9 +1,9 @@
 // Widget radice dell'app Kickly (KCK-194).
 //
 // Collega tema e routing condivisi. Contiene anche le schermate segnaposto
-// delle rotte ancora senza Boundary vera (UI_1, UI_2, Dashboard,
-// DashboardLega): servono solo a far funzionare la
-// navigazione e vanno eliminate da qui quando i ticket dei casi d'uso creano le
+// delle rotte ancora senza Boundary vera (UI_1, UI_2, DashboardLega): servono
+// solo a far funzionare la navigazione e vanno eliminate da qui quando i ticket
+// dei casi d'uso creano le
 // Boundary vere in lib/features/<sottosistema>/presentation/, altrimenti ci
 // sarebbero due classi con lo stesso nome.
 import 'package:flutter/material.dart';
@@ -142,37 +142,6 @@ class SchermataIniziale extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Rappresenta provvisoriamente la dashboard dell'utente autenticato.
-///
-/// Segnaposto (sostituito dal ticket della Dashboard):
-/// da eliminare quando esiste la Boundary vera.
-class Dashboard extends StatelessWidget {
-  /// Crea il placeholder della dashboard.
-  const Dashboard({super.key});
-
-  @override
-  /// Mostra il placeholder visibile dopo l'autenticazione.
-  Widget build(BuildContext context) {
-    // Il pulsante "Leghe" sostituisce per ora la bottom navigation di
-    // UI_LEG_1 (app shell), cosi' la sezione Leghe e' raggiungibile
-    // (KCK-249).
-    return Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Dashboard'),
-            TextButton(
-              onPressed: () => context.go('/leghe'),
-              child: const Text('Leghe'),
-            ),
-          ],
         ),
       ),
     );
