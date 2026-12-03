@@ -5,8 +5,10 @@ import 'package:go_router/go_router.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/provider/gestione_lega_provider.dart';
 import '../../../core/provider/gestione_partecipazione_provider.dart';
+import '../../../core/provider/gestione_partita_provider.dart';
 import '../../../core/provider/gestione_transazioni_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
+import '../../pagamenti/domain/gestione_transazioni_control.dart';
 import '../../pagamenti/domain/quota.dart';
 import '../../strutture/domain/campo.dart';
 import '../domain/gestione_partita_control.dart';
@@ -169,6 +171,26 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
   String? _esitoRsvp;
   int? _ultimoNumeroPostiOsservati;
 
+  /// Vero dopo un annullamento eseguito da questa schermata (anche con
+  /// rimborso non riuscito, perche' la partita e' comunque Annullata).
+  bool _annullataInQuestaSchermata = false;
+
+  /// Impedisce invii doppi mentre gestisciAnnullamento e' in corso.
+  bool _annullamentoInCorso = false;
+
+  /// Esito positivo dell'annullamento da mostrare all'Organizzatore.
+  String? _esitoAnnullamento;
+
+  /// Errore dell'annullamento da mostrare all'Organizzatore.
+  String? _erroreAnnullamento;
+
+  /// Unica condizione "partita annullata" della schermata (RF_PAR_3): vale sia
+  /// dopo l'annullamento fatto qui sia per una partita aperta gia' Annullata.
+  /// Tutte le azioni RSVP, di pagamento e di annullamento leggono solo questa.
+  bool get _partitaAnnullata =>
+      _annullataInQuestaSchermata ||
+      widget.partita?.stato == StatoPartita.annullata;
+
   @override
   /// Avvia le letture RSVP e le azioni disponibili solo nella modalità dettaglio.
   void initState() {
@@ -315,6 +337,120 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     setState(() {
       _erroreRsvp = messaggio;
       _esitoRsvp = null;
+    });
+  }
+
+  /// Dice se mostrare "Annulla partita": chiede a
+  /// GestionePartitaControl.verificaAnnullamento se l'utente puo' annullare,
+  /// senza ripetere nella GUI i controlli su organizzatore, stato e 24 ore
+  /// (TC_3.3_1-3, D5). Utente non autenticato o partita gia' annullata:
+  /// pulsante nascosto.
+  bool _annullamentoConsentito(
+    GestionePartitaControl control,
+    String? idGiocatore,
+  ) {
+    if (_partitaAnnullata || idGiocatore == null) return false;
+    try {
+      control.verificaAnnullamento(widget.partita!, idGiocatore);
+      return true;
+    } on AppException {
+      return false;
+    }
+  }
+
+  /// Chiede conferma prima dell'annullamento, che non si puo' annullare.
+  /// Restituisce true solo se l'utente preme "Annulla partita".
+  Future<bool> _confermaAnnullamento() async {
+    final bool? conferma = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext contestoDialog) => AlertDialog(
+        content: const Text(
+          "Annullare la partita? Lo slot verra' liberato e le eventuali quote "
+          "versate saranno rimborsate. L'operazione non si puo' annullare.",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(contestoDialog).pop(false),
+            child: const Text('Indietro'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(contestoDialog).pop(true),
+            style: TextButton.styleFrom(foregroundColor: ColoriKickly.errore),
+            child: const Text('Annulla partita'),
+          ),
+        ],
+      ),
+    );
+    return conferma ?? false;
+  }
+
+  /// Annulla la partita tramite GestionePartitaControl (RF_PAR_3), dopo la
+  /// conferma, senza invii doppi.
+  ///
+  /// Con rimborso non riuscito la partita e' gia' Annullata: la schermata la
+  /// mostra come tale e non propone di riprovare. Con errore di rete l'esito
+  /// e' incerto, quindi si invita a riaprire il dettaglio invece di riprovare.
+  Future<void> _annullaPartita() async {
+    if (_annullamentoInCorso || _partitaAnnullata) return;
+    final String? idGiocatore = ref.read(idGiocatoreAutenticatoProvider)();
+    if (idGiocatore == null) return;
+
+    final bool confermato = await _confermaAnnullamento();
+    if (!confermato || !mounted || _annullamentoInCorso) return;
+
+    setState(() {
+      _annullamentoInCorso = true;
+      _esitoAnnullamento = null;
+      _erroreAnnullamento = null;
+    });
+
+    try {
+      await ref
+          .read(gestionePartitaControlProvider)
+          .gestisciAnnullamento(widget.partita!.id, idGiocatore);
+      if (!mounted) return;
+      setState(() {
+        _annullataInQuestaSchermata = true;
+        _esitoAnnullamento = 'Partita annullata.';
+      });
+    } on AnnullamentoNonAutorizzatoException catch (errore) {
+      _mostraErroreAnnullamento(errore.message);
+    } on PartitaNonAnnullabileException catch (errore) {
+      _mostraErroreAnnullamento(errore.message);
+    } on TempoLimiteAnnullamentoScadutoException catch (errore) {
+      _mostraErroreAnnullamento(errore.message);
+    } on RimborsoNonRiuscitoException {
+      if (!mounted) return;
+      setState(() {
+        _annullataInQuestaSchermata = true;
+        _erroreAnnullamento =
+            "Partita annullata, ma il rimborso delle quote non e' riuscito: "
+            'contatta il supporto.';
+      });
+    } on AppException catch (errore) {
+      if (errore.code == 'network') {
+        _mostraErroreAnnullamento(
+          'Errore di rete: riapri il dettaglio e controlla se la partita '
+          'risulta annullata.',
+        );
+      } else {
+        _mostraErroreAnnullamento(errore.message);
+      }
+    } on Object {
+      _mostraErroreAnnullamento(AppException.unexpected().message);
+    } finally {
+      if (mounted) {
+        setState(() => _annullamentoInCorso = false);
+      }
+    }
+  }
+
+  /// Mostra l'errore dell'annullamento e rimuove l'eventuale esito positivo.
+  void _mostraErroreAnnullamento(String messaggio) {
+    if (!mounted) return;
+    setState(() {
+      _erroreAnnullamento = messaggio;
+      _esitoAnnullamento = null;
     });
   }
 
@@ -555,6 +691,13 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
 
   /// Mostra i dettagli e le azioni previste dal mock-up UI_PAR_4.
   Widget _buildDettaglioRsvp(BuildContext context) {
+    final GestionePartitaControl gestionePartitaControl = ref.watch(
+      gestionePartitaControlProvider,
+    );
+    final String? idGiocatore = ref.watch(idGiocatoreAutenticatoProvider)();
+    final bool rsvpDisattivato =
+        _invioRsvpInCorso || _annullamentoInCorso || _partitaAnnullata;
+
     return Scaffold(
       appBar: AppBar(title: const Text('Dettaglio partita')),
       body: SafeArea(
@@ -571,6 +714,18 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                       'Calcetto ${_formattaTipologia(widget.tipologia)}',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
+                    if (_partitaAnnullata)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Annullata',
+                          key: Key('dettaglio_partita_stato_annullata'),
+                          style: TextStyle(
+                            color: ColoriKickly.errore,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     const SizedBox(height: 12),
                     _rigaDettaglio('Quando', _formattaDataOra(widget.dataOra)),
                     _rigaDettaglio(
@@ -590,6 +745,40 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                 ),
               ),
             ),
+            if (_annullamentoConsentito(gestionePartitaControl, idGiocatore))
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  key: const Key('dettaglio_partita_annulla'),
+                  onPressed: _annullamentoInCorso ? null : _annullaPartita,
+                  style: TextButton.styleFrom(
+                    foregroundColor: ColoriKickly.errore,
+                  ),
+                  child: _annullamentoInCorso
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: ColoriKickly.errore,
+                          ),
+                        )
+                      : const Text('Annulla partita'),
+                ),
+              ),
+            if (_esitoAnnullamento != null)
+              _messaggioConfermaRsvp(
+                _esitoAnnullamento!,
+                key: const Key('dettaglio_partita_annullamento_esito'),
+              ),
+            if (_erroreAnnullamento != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: _messaggioErroreRsvp(
+                  _erroreAnnullamento!,
+                  key: const Key('dettaglio_partita_annullamento_errore'),
+                ),
+              ),
             const SizedBox(height: 12),
             Card(
               child: Padding(
@@ -657,18 +846,23 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                           color: ColoriKickly.accento,
                           backgroundColor: ColoriKickly.bordo,
                         ),
-                        const SizedBox(height: 12),
-                        Text(
-                          postiDisponibili == 0
-                              ? 'Completa'
-                              : '$postiDisponibili posti liberi',
-                          style: TextStyle(
-                            color: postiDisponibili == 0
-                                ? ColoriKickly.accento
-                                : ColoriKickly.testoSecondario,
-                            fontWeight: FontWeight.w700,
+                        // Completa e Annullata sono stati diversi dello
+                        // statechart: per una partita annullata resta solo
+                        // l'etichetta "Annullata" sotto il titolo.
+                        if (!(_partitaAnnullata && postiDisponibili == 0)) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            postiDisponibili == 0
+                                ? 'Completa'
+                                : '$postiDisponibili posti liberi',
+                            style: TextStyle(
+                              color: postiDisponibili == 0
+                                  ? ColoriKickly.accento
+                                  : ColoriKickly.testoSecondario,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     );
                   },
@@ -689,7 +883,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: _invioRsvpInCorso
+                  onPressed: rsvpDisattivato
                       ? null
                       : () => _inviaRisposta(conferma: false),
                   child: _invioRsvpInCorso && _confermaInCorso == false
@@ -704,7 +898,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
               const SizedBox(width: 10),
               Expanded(
                 child: FilledButton(
-                  onPressed: _invioRsvpInCorso
+                  onPressed: rsvpDisattivato
                       ? null
                       : () => _inviaRisposta(conferma: true),
                   child: _invioRsvpInCorso && _confermaInCorso == true
@@ -755,8 +949,9 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
   }
 
   /// Mostra il pagamento solo per quote da versare in partite non terminali.
-  /// Lo nasconde quando la partita e' Annullata o Conclusa, perche' in quegli
-  /// stati non si deve piu' proporre il versamento.
+  /// Lo nasconde quando la partita e' Annullata (anche se annullata da questa
+  /// schermata, [_partitaAnnullata]) o Conclusa, perche' in quegli stati non
+  /// si deve piu' proporre il versamento.
   Widget _buildPulsantePagaQuota(BuildContext context) {
     if (_quotaGiocatore == null) {
       return const SizedBox.shrink();
@@ -772,7 +967,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
         final partita = widget.partita!;
         if (quota == null ||
             quota.statoVersamento != StatoVersamento.daVersare ||
-            partita.stato == StatoPartita.annullata ||
+            _partitaAnnullata ||
             partita.stato == StatoPartita.conclusa) {
           return const SizedBox.shrink();
         }
@@ -813,9 +1008,13 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
   }
 
   /// Evidenzia un messaggio di errore ricevuto dal Control o dallo stream.
-  Widget _messaggioErroreRsvp(String messaggio) {
+  /// [key] distingue gli errori dell'annullamento da quelli RSVP.
+  Widget _messaggioErroreRsvp(
+    String messaggio, {
+    Key key = const Key('dettaglio_partita_rsvp_errore'),
+  }) {
     return Container(
-      key: const Key('dettaglio_partita_rsvp_errore'),
+      key: key,
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -831,9 +1030,13 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
   }
 
   /// Conferma l'esito RSVP senza interferire con gli aggiornamenti dello stream.
-  Widget _messaggioConfermaRsvp(String messaggio) {
+  /// [key] distingue l'esito dell'annullamento da quello RSVP.
+  Widget _messaggioConfermaRsvp(
+    String messaggio, {
+    Key key = const Key('dettaglio_partita_rsvp_conferma'),
+  }) {
     return Container(
-      key: const Key('dettaglio_partita_rsvp_conferma'),
+      key: key,
       width: double.infinity,
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.all(12),
