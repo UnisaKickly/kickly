@@ -22,6 +22,11 @@
 // La notifica di cancellazione agli iscritti non parte da qui: component.puml
 // non ammette la dipendenza Partite -> Voto e Notifiche e le notifiche le
 // crea il server (decisione su KCK-321, RF_NOT_1).
+//
+// Consultazione delle partite di una lega (RF_LEG_4, decisione dei PM su KCK-340; non c'e' un
+// sequence diagram): DashboardLega -> GestioneLegaControl
+// .visualizzaDashboardLega -> visualizzaPartiteLega ->
+// PartitaRepository.findByLega -> prossime e storico alla GUI.
 import '../../../core/errors/app_exception.dart';
 import '../../pagamenti/domain/gestione_transazioni_control.dart';
 import '../../strutture/domain/gestione_campi_control.dart';
@@ -229,7 +234,9 @@ class GestionePartitaControl {
   /// 2. fa liberare lo slot da PrenotazioneControl;
   /// 3. se la partita era Completa o Confermata chiede il rimborso delle
   ///    quote versate a GestioneTransazioniControl (le quote nascono solo a
-  ///    Completa, D25; scelta QV2 del Test Plan solo con PROPERTY_SA_PAG).
+  ///    Completa, D25; scelta QV2 del Test Plan solo con PROPERTY_SA_PAG);
+  ///    se il server non trova quote versate l'annullamento resta riuscito
+  ///    ([NessunaQuotaVersataException] si ignora, TC_5.3_2).
   /// Gli errori dei repository (es. rete) si propagano alla GUI.
   Future<void> gestisciAnnullamento(
     String partitaId,
@@ -245,7 +252,13 @@ class GestionePartitaControl {
     await prenotazioneControl.liberaSlot(partita.id);
     if (partita.stato == StatoPartita.completa ||
         partita.stato == StatoPartita.confermata) {
-      await gestioneTransazioniControl.rimborsaQuote(partita.id);
+      try {
+        await gestioneTransazioniControl.rimborsaQuote(partita.id);
+      } on NessunaQuotaVersataException {
+        // Partita senza quote versate: l'annullamento e' riuscito e non
+        // parte nessun rimborso (TC_5.3_2, KCK-323). Gli altri errori del
+        // rimborso (es. RimborsoNonRiuscitoException) arrivano alla GUI.
+      }
     }
   }
 
@@ -392,5 +405,34 @@ class GestionePartitaControl {
   /// per i messaggi all'utente.
   static String _tipologiaPerUtente(String tipologiaDb) {
     return tipologiaDb.replaceFirst('v', 'vs');
+  }
+
+  /// Restituisce le partite della lega [idLega] divise in prossime e storico
+  /// (RF_LEG_4, consultazione assegnata a questo Control dai PM su KCK-340,
+  /// come le altre consultazioni di partite di D4).
+  ///
+  /// Il filtro e' per stato, non per data (decisione dei PM su KCK-340):
+  /// [prossime] sono le partite Aperta, Completa e Confermata in ordine di
+  /// dataOra crescente; [storico] solo le Conclusa (gli incontri svolti,
+  /// D17), dalla piu' recente. Le Annullata non compaiono: non si sono
+  /// giocate. Non controlla l'appartenenza alla lega, perche' Partite non
+  /// puo' dipendere da Leghe (component.puml): la verifica GestioneLegaControl
+  /// prima di chiamarlo. Gli errori di rete arrivano come AppException del
+  /// repository.
+  Future<({List<Partita> prossime, List<Partita> storico})>
+  visualizzaPartiteLega(String idLega) async {
+    final List<Partita> partite = await partitaRepository.findByLega(idLega);
+    const statiProssime = {
+      StatoPartita.aperta,
+      StatoPartita.completa,
+      StatoPartita.confermata,
+    };
+    final List<Partita> prossime =
+        partite.where((Partita p) => statiProssime.contains(p.stato)).toList()
+          ..sort((Partita a, Partita b) => a.dataOra.compareTo(b.dataOra));
+    final List<Partita> storico =
+        partite.where((Partita p) => p.stato == StatoPartita.conclusa).toList()
+          ..sort((Partita a, Partita b) => b.dataOra.compareTo(a.dataOra));
+    return (prossime: prossime, storico: storico);
   }
 }

@@ -11,13 +11,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app.dart';
 import 'core/config/app_config.dart';
 import 'core/persistence/sessione_secure_storage.dart';
-import 'core/persistence/supabase_client_provider.dart';
 import 'core/provider/autenticazione_provider.dart';
 import 'core/provider/registrazione_provider.dart';
-import 'features/pagamenti/data/supabase_gateway_pagamenti.dart';
-import 'features/pagamenti/data/supabase_quota_repository.dart';
-import 'features/pagamenti/data/supabase_transazione_repository.dart';
-import 'features/pagamenti/domain/gestione_transazioni_control.dart';
 
 /// Messaggio mostrato quando l'app viene avviata senza `config.json`.
 const String messaggioConfigurazioneMancante =
@@ -56,24 +51,16 @@ Future<void> main() async {
     ),
   );
 
-  // Un solo ProviderContainer per tutta l'app: sessione e Control di
-  // autenticazione e registrazione vengono passati alle Boundary; il Control
-  // pagamenti usa il client Supabase condiviso dallo stesso container.
+  // Un solo ProviderContainer per tutta l'app: il router riceve la sessione e
+  // i Control di autenticazione e registrazione vengono creati dallo stesso
+  // container e passati alle rispettive Boundary.
   final ProviderContainer container = ProviderContainer();
-  final client = container.read(supabaseClientProvider);
-  final GestioneTransazioniControl gestioneTransazioniControl =
-      GestioneTransazioniControl(
-        transazioneRepository: SupabaseTransazioneRepository(client),
-        quotaRepository: SupabaseQuotaRepository(client),
-        gatewayPagamenti: SupabaseGatewayPagamenti(client),
-      );
   runApp(
     UncontrolledProviderScope(
       container: container,
       child: KicklyApp(
         sessioneProvider: container.read(sessioneAutenticazioneProvider),
         registrazioneControl: container.read(registrazioneControlProvider),
-        gestioneTransazioniControl: gestioneTransazioniControl,
       ),
     ),
   );

@@ -11,7 +11,6 @@ import 'package:go_router/go_router.dart';
 
 import 'core/router/app_router.dart';
 import 'features/leghe/domain/lega.dart';
-import 'features/pagamenti/domain/gestione_transazioni_control.dart';
 import 'features/utenza/domain/registrazione_control.dart';
 
 // Le Boundary vere restano esportate da app.dart per il router e i test shell.
@@ -26,15 +25,11 @@ class KicklyApp extends StatefulWidget {
   const KicklyApp({
     super.key,
     this.sessioneProvider = const SessioneNonAutenticata(),
-    this.gestioneTransazioniControl,
     this.registrazioneControl,
   });
 
   /// Sessione iniettabile che decide i reindirizzamenti del router.
   final SessioneProvider sessioneProvider;
-
-  /// Control iniettato alla schermata di pagamento attraverso il router.
-  final GestioneTransazioniControl? gestioneTransazioniControl;
 
   /// Control passato alle Boundary del flusso di registrazione.
   ///
@@ -57,7 +52,6 @@ class _KicklyAppState extends State<KicklyApp> {
     super.initState();
     _appRouter = AppRouter(
       sessioneProvider: widget.sessioneProvider,
-      gestioneTransazioniControl: widget.gestioneTransazioniControl,
       registrazioneControl: widget.registrazioneControl,
     );
   }

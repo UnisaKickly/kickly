@@ -11,6 +11,8 @@
 // chiamata creaPartitaConSlot con stato Aperta), mai dal codice.
 // Per l'annullamento un test per ogni test case TC_3.3_1..5 (C12_TP.md sez.
 // 11.3.3, C12_TCS.md sez. 1.3.3): vedi il commento prima del gruppo TC_3.3.
+// TC_5.3_1 (rimborso, CAP1, KCK-323) sta qui perche' la richiesta oltre il
+// tempo limite la rifiuta l'annullamento, prima di qualsiasi rimborso.
 //
 // I Control sono reali (GestionePartitaControl, PrenotazioneControl,
 // GestioneCampiControl); sono mock mocktail i Repository e
@@ -20,6 +22,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kickly/core/errors/app_exception.dart';
 import 'package:kickly/features/partite/domain/gestione_partita_control.dart';
+import 'package:kickly/features/pagamenti/domain/gateway_pagamenti.dart';
 import 'package:kickly/features/pagamenti/domain/gestione_transazioni_control.dart';
 import 'package:kickly/features/partite/domain/partita.dart';
 import 'package:kickly/features/partite/domain/partita_repository.dart';
@@ -546,8 +549,9 @@ void main() {
         .thenAnswer((_) async => prenotazioneBloccata);
     when(() => prenotazioneRepository.updateStatoBlocco(any(), any(), any()))
         .thenAnswer((_) async => prenotazioneBloccata);
-    when(() => gestioneTransazioniControl.rimborsaQuote(any()))
-        .thenAnswer((_) async {});
+    when(() => gestioneTransazioniControl.rimborsaQuote(any())).thenAnswer(
+      (_) async => const EsitoRimborso(quoteRimborsate: 0, totale: 0.0),
+    );
   }
 
   /// Nessuna scrittura: la partita resta nel suo stato, lo slot resta
@@ -683,6 +687,34 @@ void main() {
         ),
       ]);
       verifyNever(() => gestioneTransazioniControl.rimborsaQuote(any()));
+    });
+  });
+
+  group('RF_PAG_3 Rimborso quote: annullamento oltre il limite (TC_5.3_1)', () {
+    // TC_5.3_1 (CAP1). Verifica che oltre il tempo limite non parta nessun
+    // rimborso. Preparazione: l'Organizzatore e' nel dettaglio della partita
+    // "Calcetto 5 vs 5 - Centro Sportivo Arechi, Campo 2" in stato
+    // "Confermata" e richiede l'annullamento oltre il tempo limite (D5: la
+    // partita inizia tra 1 ora, orologio al 02/12/2026 10:00).
+    // Esito atteso (TCS TC_5.3_1): partita non annullata, tempo limite
+    // scaduto; il comando non e' disponibile, la partita resta nel suo
+    // stato, lo slot resta prenotato e nessun rimborso viene avviato.
+    test('tc_5_3_1_confermataOltreIlLimite_nessunRimborso', () async {
+      final partita = partitaDaAnnullare(
+        stato: StatoPartita.confermata,
+        dataOra: _adesso.add(const Duration(hours: 1)),
+      );
+      partitaPresente(partita);
+
+      expect(
+        () => control.verificaAnnullamento(partita, _organizzatore),
+        throwsA(isA<TempoLimiteAnnullamentoScadutoException>()),
+      );
+      await expectLater(
+        control.gestisciAnnullamento(partita.id, _organizzatore),
+        throwsA(isA<TempoLimiteAnnullamentoScadutoException>()),
+      );
+      nessunaScrittura();
     });
   });
 }
