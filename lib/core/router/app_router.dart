@@ -17,6 +17,7 @@ import '../../features/leghe/presentation/form_lega.dart';
 import '../../features/leghe/presentation/vista_leghe.dart';
 import '../../features/pagamenti/presentation/interfaccia_pagamento.dart';
 import '../../features/partite/domain/gestione_partita_control.dart';
+import '../../features/partite/domain/partita.dart';
 import '../../features/partite/presentation/dettaglio_partita.dart';
 import '../../features/partite/presentation/form_creazione_partita.dart';
 import '../../features/strutture/domain/campo.dart';
@@ -60,6 +61,11 @@ class SessioneNonAutenticata implements SessioneProvider {
   void removeListener(VoidCallback listener) {}
 }
 
+/// Navigator radice usato dai flussi che devono coprire la shell principale.
+final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>(
+  debugLabel: 'root',
+);
+
 /// Configura le rotte e impedisce l'accesso alla dashboard senza sessione.
 class AppRouter {
   /// Crea il router usando il provider di sessione fornito dall'app o dai test.
@@ -70,6 +76,7 @@ class AppRouter {
     required SessioneProvider sessioneProvider,
     RegistrazioneControl? registrazioneControl,
   }) : router = GoRouter(
+         navigatorKey: _rootNavigatorKey,
          initialLocation: '/',
          refreshListenable: sessioneProvider,
          redirect: (BuildContext context, GoRouterState state) {
@@ -81,8 +88,8 @@ class AppRouter {
                state.matchedLocation == '/dashboard' ||
                state.matchedLocation == '/partite' ||
                state.matchedLocation == '/impostazioni-account' ||
-               // Creazione e riepilogo partita richiedono un Giocatore
-               // autenticato.
+               // Flussi secondari e dettaglio partita richiedono un Giocatore
+               // autenticato anche quando sono mostrati fuori dalla shell.
                state.matchedLocation.startsWith('/partite/') ||
                state.matchedLocation.startsWith('/leghe') ||
                state.matchedLocation.startsWith('/pagamento/') ||
@@ -187,8 +194,11 @@ class AppRouter {
                      builder: (BuildContext context, GoRouterState state) =>
                          const Center(child: Text('Partite')),
                      routes: [
+                       // Questi flussi usano il Navigator radice per coprire
+                       // la shell e lasciare spazio al contenuto.
                        // Riepilogo UI_PAR_3: usa i dati verificati dal Control.
                        GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
                          path: 'nuova/riepilogo',
                          builder: (BuildContext context, GoRouterState state) {
                            final dati = _datiRiepilogoPartita(state.extra);
@@ -218,6 +228,7 @@ class AppRouter {
                        // Creazione UI_PAR_2: riceve Control, Campi e Lega
                        // preselezionata dal chiamante.
                        GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
                          path: 'nuova',
                          builder: (BuildContext context, GoRouterState state) {
                            final dati = _datiNuovaPartita(state.extra);
@@ -244,6 +255,7 @@ class AppRouter {
                        ),
                        // Voto MVP di una partita conclusa (KCK-319).
                        GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
                          path: ':id/voto-mvp',
                          builder: (BuildContext context, GoRouterState state) =>
                              FormVotoMVP(
@@ -261,13 +273,17 @@ class AppRouter {
                      builder: (BuildContext context, GoRouterState state) =>
                          const VistaLeghe(),
                      routes: [
+                       // La dashboard resta nella shell; creazione, adesione
+                       // e modifica aprono invece sul Navigator radice.
                        // Le rotte statiche precedono `:id`.
                        GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
                          path: 'nuova',
                          builder: (BuildContext context, GoRouterState state) =>
                              const FormLega(),
                        ),
                        GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
                          path: 'unisciti',
                          builder: (BuildContext context, GoRouterState state) =>
                              const FormAdesioneLega(),
@@ -283,6 +299,7 @@ class AppRouter {
                              ),
                          routes: [
                            GoRoute(
+                             parentNavigatorKey: _rootNavigatorKey,
                              path: 'modifica',
                              redirect:
                                  (BuildContext context, GoRouterState state) =>
@@ -328,6 +345,32 @@ class AppRouter {
                  nomeCampo: dati?['nomeCampo'] as String?,
                  costoCampo: dati?['costoCampo'] as double?,
                  numPartecipanti: dati?['numPartecipanti'] as int?,
+               );
+             },
+           ),
+           // Dettaglio RSVP UI_PAR_4: resta fuori dalla shell. Il builder
+           // conserva i controlli su payload, ID e corrispondenza della partita.
+           GoRoute(
+             path: '/partite/:id',
+             builder: (BuildContext context, GoRouterState state) {
+               final dati = _datiDettaglioRsvp(state.extra);
+               final String? partitaId = state.pathParameters['id'];
+               if (dati == null ||
+                   partitaId == null ||
+                   partitaId.trim().isEmpty ||
+                   partitaId != dati.partita.id) {
+                 return _schermataErroreArgomenti(
+                   'I dati del dettaglio partita non sono disponibili. '
+                   'Torna alla partita e riprova.',
+                   titolo: 'Dettaglio partita',
+                 );
+               }
+               return DettaglioPartita.rsvp(
+                 partita: dati.partita,
+                 campo: dati.campo,
+                 tariffaOraria: dati.tariffaOraria,
+                 quotaIndividuale: dati.quotaIndividuale,
+                 nomeLega: dati.nomeLega,
                );
              },
            ),
@@ -435,10 +478,55 @@ class AppRouter {
     );
   }
 
+  /// Valida l'entity Partita e i metadati necessari al dettaglio RSVP.
+  static ({
+    Partita partita,
+    Campo campo,
+    double tariffaOraria,
+    double quotaIndividuale,
+    String? nomeLega,
+  })?
+  _datiDettaglioRsvp(Object? extra) {
+    if (extra is! Map) return null;
+    final Object? partita = extra['partita'];
+    final Object? campo = extra['campo'];
+    final Object? tariffaOraria = extra['tariffaOraria'];
+    final Object? quotaIndividuale = extra['quotaIndividuale'];
+    final Object? nomeLega = extra['nomeLega'];
+    if (partita is! Partita ||
+        partita.id.trim().isEmpty ||
+        partita.giocatoreId.trim().isEmpty ||
+        partita.tipologia.trim().isEmpty ||
+        partita.numPartecipantiRichiesti <= 0 ||
+        !StatoPartita.valori.contains(partita.stato) ||
+        campo is! Campo ||
+        campo.id.trim().isEmpty ||
+        tariffaOraria is! double ||
+        !tariffaOraria.isFinite ||
+        tariffaOraria < 0 ||
+        quotaIndividuale is! double ||
+        !quotaIndividuale.isFinite ||
+        quotaIndividuale < 0 ||
+        (nomeLega != null && nomeLega is! String)) {
+      return null;
+    }
+    final String? nomeLegaValidato = nomeLega is String ? nomeLega : null;
+    return (
+      partita: partita,
+      campo: campo,
+      tariffaOraria: tariffaOraria,
+      quotaIndividuale: quotaIndividuale,
+      nomeLega: nomeLegaValidato,
+    );
+  }
+
   /// Spiega perché una rotta del flusso non può essere aperta senza payload.
-  static Widget _schermataErroreArgomenti(String messaggio) {
+  static Widget _schermataErroreArgomenti(
+    String messaggio, {
+    String titolo = 'Creazione partita',
+  }) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Creazione partita')),
+      appBar: AppBar(title: Text(titolo)),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),

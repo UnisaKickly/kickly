@@ -78,6 +78,19 @@ class GestionePartecipazioneControl {
     return _inviaRisposta(partitaId, 'ritiro');
   }
 
+  /// Verifica se il Giocatore ha una partecipazione confermata alla partita.
+  ///
+  /// La Boundary usa il risultato per mostrare azioni riservate ai partecipanti,
+  /// senza accedere direttamente al repository.
+  Future<bool> haPartecipazioneConfermata(
+    String partitaId,
+    String giocatoreId,
+  ) async {
+    final partecipazione = await partecipazioneRepository
+        .findByGiocatoreEPartita(giocatoreId, partitaId);
+    return partecipazione?.rispostaStato == RispostaStato.confermata;
+  }
+
   /// Osserva in tempo reale i posti ancora disponibili della partita.
   ///
   /// A ogni aggiornamento delle partecipazioni emette
