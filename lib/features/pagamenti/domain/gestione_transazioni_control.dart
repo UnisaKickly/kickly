@@ -314,6 +314,58 @@ class GestioneTransazioniControl {
     }
   }
 
+  /// Avvia il collegamento dell'account di pagamento del Gestore del Campo
+  /// (RF_ACC_1, D3) e restituisce l'URL della procedura guidata del fornitore.
+  ///
+  /// La DashboardGestore lo apre in un browser. Tutto il resto (creazione
+  /// dell'account sul fornitore, salvataggio dell'identificativo) lo fa la
+  /// Edge Function `pagamenti` (DG1, RNF_IN_1). Gli errori del gateway
+  /// arrivano invariati alla GUI.
+  Future<String> avviaCollegamentoAccount() {
+    return gatewayPagamenti.avviaCollegamentoAccount();
+  }
+
+  /// Riepilogo degli accrediti del Gestore del Campo [gestoreCampoId] per la
+  /// DashboardGestore (UI_GES_4 "Prenotazioni e accrediti", RF_PAG_2).
+  ///
+  /// [movimenti] sono gli accrediti dal piu' recente (quelli senza data
+  /// dell'esito, cioe' ancora in attesa, per primi); [totaleAccreditato] somma
+  /// quelli `completata` (gia' disposti dal fornitore) e [totaleInAttesa]
+  /// quelli `in_attesa`. Gli accrediti `fallita` compaiono tra i movimenti ma
+  /// non nei totali. Importi arrotondati al centesimo.
+  Future<
+    ({
+      List<Transazione> movimenti,
+      double totaleAccreditato,
+      double totaleInAttesa,
+    })
+  >
+  riepilogoAccrediti(String gestoreCampoId) async {
+    final accrediti = (await consultaAccrediti(gestoreCampoId))
+        .where((t) => t.tipo == TipoTransazione.accredito)
+        .toList();
+    accrediti.sort((a, b) {
+      final da = a.dataEsito;
+      final db = b.dataEsito;
+      if (da == null && db == null) return 0;
+      if (da == null) return -1;
+      if (db == null) return 1;
+      return db.compareTo(da);
+    });
+    double somma(String stato) =>
+        (accrediti
+                    .where((t) => t.stato == stato)
+                    .fold<double>(0, (totale, t) => totale + t.importo) *
+                100)
+            .roundToDouble() /
+        100;
+    return (
+      movimenti: accrediti,
+      totaleAccreditato: somma(StatoTransazione.completata),
+      totaleInAttesa: somma(StatoTransazione.inAttesa),
+    );
+  }
+
   /// Consulta gli accrediti del Gestore del Campo per la DashboardGestore.
   ///
   /// Non modifica transazioni: restituisce soltanto i dati letti dal repository.

@@ -68,4 +68,13 @@ abstract interface class GatewayPagamenti {
   /// soltanto l'esito. Gli errori arrivano come AppException con il codice
   /// stabile della funzione (es. `nessuna_quota_versata`).
   Future<EsitoRimborso> disponiRimborso(String partitaId);
+
+  /// Avvia il collegamento dell'account di pagamento del Gestore del Campo
+  /// (RF_ACC_1, D3, UI_GES_1 "Collega account") e restituisce l'URL della
+  /// procedura guidata del fornitore, da aprire in un browser.
+  ///
+  /// L'account sul fornitore lo crea e lo salva la Edge Function lato server:
+  /// il client non vede chiavi ne' dati bancari (RNF_IN_1). Gli errori
+  /// arrivano come AppException con il codice stabile della funzione.
+  Future<String> avviaCollegamentoAccount();
 }

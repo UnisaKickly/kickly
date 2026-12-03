@@ -128,6 +128,28 @@ class PrenotazioneControl {
     );
   }
 
+  /// Orari di inizio liberi del campo [campoId] nel giorno [giorno] (ora
+  /// locale), dal piu' presto al piu' tardi, a passi di [passoAlternative].
+  ///
+  /// Serve a FormCreazionePartita per mostrare subito quali orari si possono
+  /// scegliere (RAD: la form "mostra disponibilita'"), invece di scoprire lo
+  /// slot occupato solo dopo l'invio (UC_PAR_1 passo 2 resta la verifica
+  /// definitiva, [verificaSlot]). Usa gli stessi criteri di [verificaSlot] e
+  /// degli slot alternativi: dentro gli orari del campo, non sovrapposti a
+  /// slot occupati, non prima di adesso + [anticipoMinimo]. Campo
+  /// inesistente, orari non interpretabili o campo chiuso quel giorno:
+  /// lista vuota. Gli errori del repository arrivano alla GUI.
+  Future<List<DateTime>> slotLiberi(String campoId, DateTime giorno) async {
+    final locale = giorno.toLocal();
+    final orari = await gestioneCampiControl.getDisponibilita(campoId);
+    final fascia = orari == null ? null : _interpretaOrariDisponibilita(orari);
+    if (fascia == null || !fascia.giorni.contains(locale.weekday)) {
+      return const [];
+    }
+    final occupati = await _slotOccupatiDelGiorno(campoId, locale);
+    return _orariLiberiDelGiorno(fascia, locale, occupati);
+  }
+
   /// Registra la [partita] e blocca il suo slot sul campo [campoId] con una
   /// sola operazione atomica (UC_PAR_1 passo 5, decisione C).
   ///
@@ -251,18 +273,7 @@ class PrenotazioneControl {
     DateTime chiesto,
     List<({DateTime inizio, DateTime fine})> occupati,
   ) {
-    final primoAmmesso = _orologio().add(anticipoMinimo);
-    final candidati = <DateTime>[
-      for (
-        var minuti = fascia.apertura;
-        minuti + durataSlot.inMinutes <= fascia.chiusura;
-        minuti += passoAlternative.inMinutes
-      )
-        DateTime(chiesto.year, chiesto.month, chiesto.day, 0, minuti),
-    ];
-    final liberi = candidati
-        .where((c) => !c.isBefore(primoAmmesso) && !_sovrapposto(c, occupati))
-        .toList();
+    final liberi = _orariLiberiDelGiorno(fascia, chiesto, occupati);
     liberi.sort((a, b) {
       final distanza = a
           .difference(chiesto)
@@ -271,6 +282,38 @@ class PrenotazioneControl {
       return distanza != 0 ? distanza : a.compareTo(b);
     });
     return liberi.take(numMassimoAlternative).toList();
+  }
+
+  /// Tutti gli orari di inizio liberi del giorno di [giorno], in ordine
+  /// cronologico: a passi di [passoAlternative] dall'apertura fino a chiusura
+  /// - [durataSlot], scartando gli slot sovrapposti a quelli [occupati] e
+  /// quelli che iniziano prima di adesso + [anticipoMinimo]. Lo usano sia
+  /// [slotLiberi] sia gli slot alternativi, cosi' i criteri sono gli stessi.
+  List<DateTime> _orariLiberiDelGiorno(
+    ({Set<int> giorni, int apertura, int chiusura}) fascia,
+    DateTime giorno,
+    List<({DateTime inizio, DateTime fine})> occupati,
+  ) {
+    final primoAmmesso = _orologio().add(anticipoMinimo);
+    return [
+      for (
+        var minuti = fascia.apertura;
+        minuti + durataSlot.inMinutes <= fascia.chiusura;
+        minuti += passoAlternative.inMinutes
+      )
+        if (!DateTime(
+              giorno.year,
+              giorno.month,
+              giorno.day,
+              0,
+              minuti,
+            ).isBefore(primoAmmesso) &&
+            !_sovrapposto(
+              DateTime(giorno.year, giorno.month, giorno.day, 0, minuti),
+              occupati,
+            ))
+          DateTime(giorno.year, giorno.month, giorno.day, 0, minuti),
+    ];
   }
 
   /// Vero se lo slot che inizia a [inizio] si sovrappone a uno degli slot
