@@ -5,31 +5,112 @@ import '../../../core/errors/app_exception.dart';
 import '../../../core/theme/tema_kickly.dart';
 import '../../strutture/domain/campo.dart';
 import '../domain/gestione_partita_control.dart';
+import '../domain/gestione_partecipazione_control.dart';
 import '../domain/partita.dart';
 import '../domain/prenotazione_control.dart';
 
-/// Boundary del riepilogo della nuova partita prima della pubblicazione
-/// (UI_PAR_3, UC_PAR_1 passi 3-5).
+/// Mostra il riepilogo di creazione o il dettaglio RSVP di una partita.
 class DettaglioPartita extends StatefulWidget {
-  /// Crea il riepilogo con gli stessi dati e il risultato del Control
-  /// trasferiti da FormCreazionePartita.
+  /// Crea il riepilogo con i dati trasferiti da FormCreazionePartita.
   const DettaglioPartita({
-    required this.gestionePartitaControl,
+    required GestionePartitaControl gestionePartitaControl,
+    required DateTime dataOra,
+    required Campo campo,
+    required String tipologia,
+    required int numPartecipantiRichiesti,
+    required String privacy,
+    required String giocatoreId,
+    required double tariffaOraria,
+    required double quotaIndividuale,
+    String? legaId,
+    String? nomeLega,
+    Key? key,
+  }) : this._(
+         gestionePartitaControl: gestionePartitaControl,
+         gestionePartecipazioneControl: null,
+         partitaId: null,
+         dataOra: dataOra,
+         campo: campo,
+         tipologia: tipologia,
+         numPartecipantiRichiesti: numPartecipantiRichiesti,
+         privacy: privacy,
+         giocatoreId: giocatoreId,
+         tariffaOraria: tariffaOraria,
+         quotaIndividuale: quotaIndividuale,
+         legaId: legaId,
+         nomeLega: nomeLega,
+         modalitaRsvp: false,
+         key: key,
+       );
+
+  /// Crea il dettaglio RSVP con il Control che osserva e aggiorna la partita.
+  const DettaglioPartita.rsvp({
+    required GestionePartecipazioneControl gestionePartecipazioneControl,
+    required String partitaId,
+    required DateTime dataOra,
+    required Campo campo,
+    required String tipologia,
+    required int numPartecipantiRichiesti,
+    required double tariffaOraria,
+    required double quotaIndividuale,
+    String? legaId,
+    String? nomeLega,
+    Key? key,
+  }) : this._(
+         gestionePartitaControl: null,
+         gestionePartecipazioneControl: gestionePartecipazioneControl,
+         partitaId: partitaId,
+         dataOra: dataOra,
+         campo: campo,
+         tipologia: tipologia,
+         numPartecipantiRichiesti: numPartecipantiRichiesti,
+         privacy: null,
+         giocatoreId: null,
+         tariffaOraria: tariffaOraria,
+         quotaIndividuale: quotaIndividuale,
+         legaId: legaId,
+         nomeLega: nomeLega,
+         modalitaRsvp: true,
+         key: key,
+       );
+
+  /// Inizializza i dati condivisi dalle due modalità della schermata.
+  const DettaglioPartita._({
+    required this._gestionePartitaControl,
+    required this._gestionePartecipazioneControl,
+    required this._partitaId,
     required this.dataOra,
     required this.campo,
     required this.tipologia,
     required this.numPartecipantiRichiesti,
-    required this.privacy,
-    required this.giocatoreId,
+    required this._privacy,
+    required this._giocatoreId,
     required this.tariffaOraria,
     required this.quotaIndividuale,
-    this.legaId,
-    this.nomeLega,
+    required this.legaId,
+    required this.nomeLega,
+    required this._modalitaRsvp,
     super.key,
   });
 
   /// Control che finalizza atomicamente la Partita e la Prenotazione.
-  final GestionePartitaControl gestionePartitaControl;
+  final GestionePartitaControl? _gestionePartitaControl;
+
+  /// Espone il Control di creazione alle operazioni del riepilogo.
+  GestionePartitaControl? get gestionePartitaControl => _gestionePartitaControl;
+
+  /// Control che gestisce l'RSVP e osserva i posti senza esporre i repository.
+  final GestionePartecipazioneControl? _gestionePartecipazioneControl;
+
+  /// Espone il Control RSVP alla modalità di dettaglio.
+  GestionePartecipazioneControl? get gestionePartecipazioneControl =>
+      _gestionePartecipazioneControl;
+
+  /// Identificativo usato dal Control per inviare e osservare l'RSVP.
+  final String? _partitaId;
+
+  /// Restituisce l'identificativo della partita, se la modalità è RSVP.
+  String? get partitaId => _partitaId;
 
   /// Data e ora selezionate nel form.
   final DateTime dataOra;
@@ -44,10 +125,16 @@ class DettaglioPartita extends StatefulWidget {
   final int numPartecipantiRichiesti;
 
   /// Privacy selezionata, uno dei valori di [PrivacyPartita].
-  final String privacy;
+  final String? _privacy;
+
+  /// Restituisce la privacy usata nel riepilogo di creazione.
+  String? get privacy => _privacy;
 
   /// Giocatore autenticato che organizza la partita.
-  final String giocatoreId;
+  final String? _giocatoreId;
+
+  /// Restituisce il Giocatore che organizza la partita.
+  String? get giocatoreId => _giocatoreId;
 
   /// Tariffa oraria restituita da `richiediRiepilogo`.
   final double tariffaOraria;
@@ -61,16 +148,34 @@ class DettaglioPartita extends StatefulWidget {
   /// Nome della Lega preselezionata, se presente.
   final String? nomeLega;
 
+  final bool _modalitaRsvp;
+
   @override
-  /// Crea lo stato che gestisce pubblicazione, retry e conferma.
+  /// Crea lo stato per il riepilogo o per le azioni RSVP.
   State<DettaglioPartita> createState() => _DettaglioPartitaState();
 }
 
-/// Stato del riepilogo: invio in corso, errori e Partita salvata.
+/// Gestisce caricamento, aggiornamenti realtime ed errori della schermata.
 class _DettaglioPartitaState extends State<DettaglioPartita> {
   bool _caricamento = false;
   String? _errore;
   Partita? _partitaCreata;
+  late Stream<int>? _streamPostiDisponibili;
+  bool _invioRsvpInCorso = false;
+  bool? _confermaInCorso;
+  String? _erroreRsvp;
+  String? _esitoRsvp;
+
+  @override
+  /// Avvia l'ascolto dei posti tramite il Control solo nella modalità RSVP.
+  void initState() {
+    super.initState();
+    _streamPostiDisponibili = widget._modalitaRsvp
+        ? widget.gestionePartecipazioneControl!.osservaPostiDisponibili(
+            widget.partitaId!,
+          )
+        : null;
+  }
 
   /// Finalizza la Partita tramite il Control e impedisce invii duplicati.
   ///
@@ -86,14 +191,14 @@ class _DettaglioPartitaState extends State<DettaglioPartita> {
     });
 
     try {
-      final risultato = await widget.gestionePartitaControl.finalizzaCreazione(
+      final risultato = await widget.gestionePartitaControl!.finalizzaCreazione(
         dataOra: widget.dataOra,
         campoId: widget.campo.id,
         tipologia: widget.tipologia,
         numPartecipantiRichiesti: widget.numPartecipantiRichiesti,
-        privacy: widget.privacy,
+        privacy: widget.privacy!,
         legaId: widget.legaId,
-        giocatoreId: widget.giocatoreId,
+        giocatoreId: widget.giocatoreId!,
       );
       if (!mounted) return;
       setState(() {
@@ -114,6 +219,68 @@ class _DettaglioPartitaState extends State<DettaglioPartita> {
       }
     }
   }
+
+  /// Invia la conferma o il ritiro al Control e conserva i messaggi specifici.
+  Future<void> _inviaRisposta({required bool conferma}) async {
+    if (_invioRsvpInCorso) return;
+
+    setState(() {
+      _invioRsvpInCorso = true;
+      _confermaInCorso = conferma;
+      _erroreRsvp = null;
+      _esitoRsvp = null;
+    });
+
+    try {
+      final control = widget.gestionePartecipazioneControl!;
+      final partitaId = widget.partitaId!;
+      if (conferma) {
+        await control.confermaPresenza(partitaId);
+      } else {
+        await control.ritiraPresenza(partitaId);
+      }
+      if (!mounted) return;
+      setState(() {
+        _esitoRsvp = conferma ? 'Presenza confermata.' : 'Presenza ritirata.';
+      });
+    } on PartitaAlCompletoException catch (errore) {
+      _mostraErroreRsvp(errore.message);
+    } on PartitaNonApertaException catch (errore) {
+      _mostraErroreRsvp(errore.message);
+    } on PartitaNonTrovataException catch (errore) {
+      _mostraErroreRsvp(errore.message);
+    } on AppException catch (errore) {
+      _mostraErroreRsvp(errore.message);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _invioRsvpInCorso = false;
+          _confermaInCorso = null;
+        });
+      }
+    }
+  }
+
+  /// Espone l'errore specifico del Control e rimuove l'eventuale successo.
+  void _mostraErroreRsvp(String messaggio) {
+    if (!mounted) return;
+    setState(() {
+      _erroreRsvp = messaggio;
+      _esitoRsvp = null;
+    });
+  }
+
+  /// Ricrea lo stream dal Control dopo un errore temporaneo di lettura.
+  void _riprovaLetturaPosti() {
+    setState(() {
+      _erroreRsvp = null;
+      _streamPostiDisponibili = widget.gestionePartecipazioneControl!
+          .osservaPostiDisponibili(widget.partitaId!);
+      _numeroRetryStream++;
+    });
+  }
+
+  int _numeroRetryStream = 0;
 
   /// Mostra l'errore del Control lasciando invariati i dati del riepilogo.
   void _mostraErrore(String messaggio) {
@@ -175,6 +342,10 @@ class _DettaglioPartitaState extends State<DettaglioPartita> {
   /// Costruisce i dati di riepilogo e le azioni prima della pubblicazione.
   @override
   Widget build(BuildContext context) {
+    if (widget._modalitaRsvp) {
+      return _buildDettaglioRsvp(context);
+    }
+
     final bool partitaPubblica = widget.privacy == PrivacyPartita.pubblica;
     final String visibilita = partitaPubblica
         ? 'Pubblica'
@@ -327,6 +498,216 @@ class _DettaglioPartitaState extends State<DettaglioPartita> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Mostra i dettagli e le azioni previste dal mock-up UI_PAR_4.
+  Widget _buildDettaglioRsvp(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Dettaglio partita')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Calcetto ${_formattaTipologia(widget.tipologia)}',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    _rigaDettaglio('Quando', _formattaDataOra(widget.dataOra)),
+                    _rigaDettaglio(
+                      'Dove',
+                      '${widget.campo.nome} · ${widget.campo.ubicazione}',
+                    ),
+                    _rigaDettaglio(
+                      'Costo del campo',
+                      _formattaEuro(widget.tariffaOraria),
+                    ),
+                    _rigaDettaglio(
+                      'Quota a giocatore',
+                      _formattaEuro(widget.quotaIndividuale),
+                      ultimo: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: StreamBuilder<int>(
+                  key: ValueKey(_numeroRetryStream),
+                  stream: _streamPostiDisponibili,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      final Object errore = snapshot.error!;
+                      final String messaggio = errore is AppException
+                          ? errore.message
+                          : errore.toString();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('SQUADRA CONVOCATA'),
+                          const SizedBox(height: 12),
+                          _messaggioErroreRsvp(messaggio),
+                          TextButton(
+                            onPressed: _riprovaLetturaPosti,
+                            child: const Text('Riprova'),
+                          ),
+                        ],
+                      );
+                    }
+                    if (!snapshot.hasData) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+
+                    final int postiDisponibili = snapshot.data!;
+                    final int partecipantiConfermati =
+                        widget.numPartecipantiRichiesti - postiDisponibili;
+                    final double avanzamento =
+                        partecipantiConfermati /
+                        widget.numPartecipantiRichiesti;
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'SQUADRA CONVOCATA',
+                              style: TextStyle(
+                                color: ColoriKickly.testoSecondario,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              '$partecipantiConfermati di '
+                              '${widget.numPartecipantiRichiesti}',
+                              style: const TextStyle(
+                                color: ColoriKickly.testo,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        LinearProgressIndicator(
+                          value: avanzamento,
+                          color: ColoriKickly.accento,
+                          backgroundColor: ColoriKickly.bordo,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          postiDisponibili == 0
+                              ? 'Completa'
+                              : '$postiDisponibili posti liberi',
+                          style: TextStyle(
+                            color: postiDisponibili == 0
+                                ? ColoriKickly.accento
+                                : ColoriKickly.testoSecondario,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+            if (_erroreRsvp != null) _messaggioErroreRsvp(_erroreRsvp!),
+            if (_esitoRsvp != null) _messaggioConfermaRsvp(_esitoRsvp!),
+          ],
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _invioRsvpInCorso
+                      ? null
+                      : () => _inviaRisposta(conferma: false),
+                  child: _invioRsvpInCorso && _confermaInCorso == false
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2.5),
+                        )
+                      : const Text('Non ci sono'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  onPressed: _invioRsvpInCorso
+                      ? null
+                      : () => _inviaRisposta(conferma: true),
+                  child: _invioRsvpInCorso && _confermaInCorso == true
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.black,
+                          ),
+                        )
+                      : const Text('Ci sono'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Evidenzia un messaggio di errore ricevuto dal Control o dallo stream.
+  Widget _messaggioErroreRsvp(String messaggio) {
+    return Container(
+      key: const Key('dettaglio_partita_rsvp_errore'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ColoriKickly.errore.withValues(alpha: 0.1),
+        border: Border.all(color: ColoriKickly.errore.withValues(alpha: 0.5)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        messaggio,
+        style: const TextStyle(color: ColoriKickly.errore),
+      ),
+    );
+  }
+
+  /// Conferma l'esito RSVP senza interferire con gli aggiornamenti dello stream.
+  Widget _messaggioConfermaRsvp(String messaggio) {
+    return Container(
+      key: const Key('dettaglio_partita_rsvp_conferma'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ColoriKickly.accento.withValues(alpha: 0.1),
+        border: Border.all(color: ColoriKickly.accento.withValues(alpha: 0.5)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        messaggio,
+        style: const TextStyle(
+          color: ColoriKickly.accento,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );
