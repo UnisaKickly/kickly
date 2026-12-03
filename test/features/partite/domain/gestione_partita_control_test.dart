@@ -1,4 +1,5 @@
-// Test di unita' di GestionePartitaControl per UC_PAR_1 Creazione Partita (RF_PAR_1, KCK-313).
+// Test di unita' di GestionePartitaControl per UC_PAR_1 Creazione Partita (RF_PAR_1, KCK-313)
+// e per l'annullamento della partita (RF_PAR_3, KCK-321).
 //
 // Un test per ogni test case TC_3.1_1..9 (docs/test/C12_TP.md sez. 11.3.1 e
 // docs/test/C12_TCS.md sez. 1.3.1). Gli esiti attesi vengono dal caso d'uso
@@ -8,15 +9,20 @@
 // orari "lun-dom HH:MM-HH:MM" in ora locale, fino a 3 alternative con passo
 // 30 minuti, '23P01' per slot preso, AppException.network -> E1, una sola
 // chiamata creaPartitaConSlot con stato Aperta), mai dal codice.
+// Per l'annullamento un test per ogni test case TC_3.3_1..5 (C12_TP.md sez.
+// 11.3.3, C12_TCS.md sez. 1.3.3): vedi il commento prima del gruppo TC_3.3.
 //
 // I Control sono reali (GestionePartitaControl, PrenotazioneControl,
-// GestioneCampiControl); solo i Repository sono mock mocktail. Le date sono
+// GestioneCampiControl); sono mock mocktail i Repository e
+// GestioneTransazioniControl (il rimborso e' di KCK-323). Le date sono
 // LOCALI e l'orologio e' fisso: i valori UTC si ricavano con toUtc().
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kickly/core/errors/app_exception.dart';
 import 'package:kickly/features/partite/domain/gestione_partita_control.dart';
+import 'package:kickly/features/pagamenti/domain/gestione_transazioni_control.dart';
 import 'package:kickly/features/partite/domain/partita.dart';
+import 'package:kickly/features/partite/domain/partita_repository.dart';
 import 'package:kickly/features/partite/domain/prenotazione.dart';
 import 'package:kickly/features/partite/domain/prenotazione_control.dart';
 import 'package:kickly/features/partite/domain/prenotazione_repository.dart';
@@ -28,6 +34,11 @@ class _MockPrenotazioneRepository extends Mock
     implements PrenotazioneRepository {}
 
 class _MockCampoRepository extends Mock implements CampoRepository {}
+
+class _MockPartitaRepository extends Mock implements PartitaRepository {}
+
+class _MockGestioneTransazioniControl extends Mock
+    implements GestioneTransazioniControl {}
 
 /// Campo Milone Sarno dei test case: aperto tutti i giorni, tariffa 60,00 €.
 const _campoMiloneSarno = 'campo-milone-sarno';
@@ -57,6 +68,8 @@ String _intervalloSlot(DateTime inizio) =>
 void main() {
   late _MockPrenotazioneRepository prenotazioneRepository;
   late _MockCampoRepository campoRepository;
+  late _MockPartitaRepository partitaRepository;
+  late _MockGestioneTransazioniControl gestioneTransazioniControl;
   late GestionePartitaControl control;
 
   setUpAll(() {
@@ -90,6 +103,8 @@ void main() {
   setUp(() {
     prenotazioneRepository = _MockPrenotazioneRepository();
     campoRepository = _MockCampoRepository();
+    partitaRepository = _MockPartitaRepository();
+    gestioneTransazioniControl = _MockGestioneTransazioniControl();
     final gestioneCampiControl = GestioneCampiControl(
       campoRepository: campoRepository,
     );
@@ -100,6 +115,8 @@ void main() {
         orologio: () => _adesso,
       ),
       gestioneCampiControl: gestioneCampiControl,
+      partitaRepository: partitaRepository,
+      gestioneTransazioniControl: gestioneTransazioniControl,
       orologio: () => _adesso,
     );
 
@@ -479,5 +496,193 @@ void main() {
         expect(risultato.partita.stato, StatoPartita.aperta);
       },
     );
+  });
+
+  // ---------------------------------------------------------------------------
+  // RF_PAR_3 Annullamento partita (KCK-321): un test per ogni test case
+  // TC_3.3_1..5 (docs/test/C12_TP.md sez. 11.3.3 e docs/test/C12_TCS.md sez.
+  // 1.3.3). Esiti attesi dagli oracoli della TCS, dallo statechart
+  // SCD_PAR_StatoPartita e da DECISIONI_RAD D5 (24 ore) e D6 (Annullata, slot
+  // liberato da PrenotazioneControl, rimborso chiesto a
+  // GestioneTransazioniControl). Il messaggio di conferma e il comando non
+  // mostrato sono della GUI (KCK-322); la notifica agli iscritti la crea il
+  // server (decisione su KCK-321): qui non si verificano.
+  // ---------------------------------------------------------------------------
+
+  /// Partita del 15/12/2026 20:00 sul Campo Milone Sarno organizzata da
+  /// [_organizzatore], con lo [stato] e la [dataOra] indicati.
+  Partita partitaDaAnnullare({required String stato, DateTime? dataOra}) =>
+      Partita(
+        id: 'partita-1',
+        giocatoreId: _organizzatore,
+        dataOra: dataOra ?? DateTime(2026, 12, 15, 20, 0),
+        tipologia: TipologiaPartita.cinqueVsCinque,
+        privacy: PrivacyPartita.pubblica,
+        numPartecipantiRichiesti: 10,
+        stato: stato,
+      );
+
+  /// Prenotazione dello slot della partita sul Campo Milone Sarno.
+  const prenotazioneBloccata = Prenotazione(
+    id: 'prenotazione-1',
+    partitaId: 'partita-1',
+    campoId: _campoMiloneSarno,
+    intervallo: '',
+    statoBlocco: StatoBlocco.bloccato,
+    costoConcordato: 60,
+    quotaIndividuale: 6,
+    commissione: 0,
+    nettoGestore: 0,
+  );
+
+  /// Configura i mock perche' la partita [partita] esista, abbia lo slot
+  /// prenotato e le scritture riescano.
+  void partitaPresente(Partita partita) {
+    when(() => partitaRepository.findById(partita.id))
+        .thenAnswer((_) async => partita);
+    when(() => partitaRepository.updateStato(any(), any()))
+        .thenAnswer((_) async {});
+    when(() => prenotazioneRepository.findByPartita(partita.id))
+        .thenAnswer((_) async => prenotazioneBloccata);
+    when(() => prenotazioneRepository.updateStatoBlocco(any(), any(), any()))
+        .thenAnswer((_) async => prenotazioneBloccata);
+    when(() => gestioneTransazioniControl.rimborsaQuote(any()))
+        .thenAnswer((_) async {});
+  }
+
+  /// Nessuna scrittura: la partita resta nel suo stato, lo slot resta
+  /// prenotato e nessun rimborso parte.
+  void nessunaScrittura() {
+    verifyNever(() => partitaRepository.updateStato(any(), any()));
+    verifyNever(
+      () => prenotazioneRepository.updateStatoBlocco(any(), any(), any()),
+    );
+    verifyNever(() => gestioneTransazioniControl.rimborsaQuote(any()));
+  }
+
+  group('RF_PAR_3 Annullamento partita (TC_3.3)', () {
+    // TC_3.3_1 (RA1, RU2). Verifica che un Giocatore non organizzatore non
+    // possa annullare. Preparazione: partita "Aperta" del 15/12/2026 20:00
+    // organizzata da un altro Giocatore; richiede l'annullamento
+    // 'giocatore-iscritto'.
+    // Esito atteso (TCS TC_3.3_1): utente non autorizzato ad annullare la
+    // partita; il comando non e' disponibile e la partita resta "Aperta".
+    test(
+      'tc_3_3_1_giocatoreNonOrganizzatore_annullamentoNonAutorizzato',
+      () async {
+        final partita = partitaDaAnnullare(stato: StatoPartita.aperta);
+        partitaPresente(partita);
+
+        expect(
+          () => control.verificaAnnullamento(partita, 'giocatore-iscritto'),
+          throwsA(isA<AnnullamentoNonAutorizzatoException>()),
+        );
+        await expectLater(
+          control.gestisciAnnullamento(partita.id, 'giocatore-iscritto'),
+          throwsA(isA<AnnullamentoNonAutorizzatoException>()),
+        );
+        nessunaScrittura();
+      },
+    );
+
+    // TC_3.3_2 (RA1, RU1, SA3). Verifica che una partita conclusa non si
+    // possa annullare. Preparazione: l'Organizzatore apre una partita
+    // "Conclusa" (stato finale dello statechart).
+    // Esito atteso (TCS TC_3.3_2): impossibile annullare una partita gia'
+    // annullata o conclusa; il comando non e' disponibile e la partita resta
+    // "Conclusa".
+    test('tc_3_3_2_partitaConclusa_annullamentoImpossibile', () async {
+      final partita = partitaDaAnnullare(stato: StatoPartita.conclusa);
+      partitaPresente(partita);
+
+      expect(
+        () => control.verificaAnnullamento(partita, _organizzatore),
+        throwsA(isA<PartitaNonAnnullabileException>()),
+      );
+      await expectLater(
+        control.gestisciAnnullamento(partita.id, _organizzatore),
+        throwsA(isA<PartitaNonAnnullabileException>()),
+      );
+      nessunaScrittura();
+    });
+
+    // TC_3.3_3 (RA1, RU1, SA1, TM2). Verifica il tempo limite di D5 (24 ore
+    // prima dell'inizio). Preparazione: orologio al 02/12/2026 10:00;
+    // partita "Aperta" sul Campo Milone Sarno che inizia tra 1 ora.
+    // Esito atteso (TCS TC_3.3_3): tempo limite per l'annullamento scaduto;
+    // il comando non e' disponibile, la partita resta nel suo stato e lo
+    // slot resta prenotato.
+    test('tc_3_3_3_inizioTraUnOra_tempoLimiteScaduto', () async {
+      final partita = partitaDaAnnullare(
+        stato: StatoPartita.aperta,
+        dataOra: _adesso.add(const Duration(hours: 1)),
+      );
+      partitaPresente(partita);
+
+      expect(
+        () => control.verificaAnnullamento(partita, _organizzatore),
+        throwsA(isA<TempoLimiteAnnullamentoScadutoException>()),
+      );
+      await expectLater(
+        control.gestisciAnnullamento(partita.id, _organizzatore),
+        throwsA(isA<TempoLimiteAnnullamentoScadutoException>()),
+      );
+      nessunaScrittura();
+    });
+
+    // TC_3.3_4 (RA1, RU1, SA2, TM1, QV2). Flusso corretto con quote versate.
+    // Preparazione: partita "Completa" del 15/12/2026 20:00 sul Campo Milone
+    // Sarno, 10 iscritti di cui 3 hanno versato la quota di 6,00 €;
+    // l'Organizzatore conferma l'annullamento.
+    // Esito atteso (TCS TC_3.3_4): stato "Annullata", slot del Campo Milone
+    // Sarno liberato, rimborso delle quote versate avviato.
+    test(
+      'tc_3_3_4_completaConQuoteVersate_annullaLiberaSlotEAvviaRimborso',
+      () async {
+        final partita = partitaDaAnnullare(stato: StatoPartita.completa);
+        partitaPresente(partita);
+
+        await control.gestisciAnnullamento(partita.id, _organizzatore);
+
+        verifyInOrder([
+          () => partitaRepository.updateStato(
+            'partita-1',
+            StatoPartita.annullata,
+          ),
+          () => prenotazioneRepository.updateStatoBlocco(
+            'prenotazione-1',
+            StatoBlocco.liberato,
+            null,
+          ),
+          () => gestioneTransazioniControl.rimborsaQuote('partita-1'),
+        ]);
+        // Un solo rimborso, per la partita annullata.
+        verifyNoMoreInteractions(gestioneTransazioniControl);
+      },
+    );
+
+    // TC_3.3_5 (RA1, RU1, SA1, TM1, QV1). Flusso corretto senza quote.
+    // Preparazione: partita "Aperta" del 15/12/2026 20:00 sul Campo Milone
+    // Sarno, 6 iscritti e nessuna quota versata; l'Organizzatore conferma
+    // l'annullamento.
+    // Esito atteso (TCS TC_3.3_5): stato "Annullata", slot del Campo Milone
+    // Sarno liberato, nessun rimborso avviato.
+    test('tc_3_3_5_apertaSenzaQuote_annullaLiberaSlotSenzaRimborsi', () async {
+      final partita = partitaDaAnnullare(stato: StatoPartita.aperta);
+      partitaPresente(partita);
+
+      await control.gestisciAnnullamento(partita.id, _organizzatore);
+
+      verifyInOrder([
+        () =>
+            partitaRepository.updateStato('partita-1', StatoPartita.annullata),
+        () => prenotazioneRepository.updateStatoBlocco(
+          'prenotazione-1',
+          StatoBlocco.liberato,
+          null,
+        ),
+      ]);
+      verifyNever(() => gestioneTransazioniControl.rimborsaQuote(any()));
+    });
   });
 }

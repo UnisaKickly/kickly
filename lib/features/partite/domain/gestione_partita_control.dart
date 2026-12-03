@@ -11,9 +11,22 @@
 //
 // La Partecipazione dell'Organizzatore e la commissione non le crea questo
 // Control: le fanno i trigger del database (decisioni dei PM su KCK-313, D25).
+//
+// Annullamento (RF_PAR_3, statechart SCD_PAR_StatoPartita, D5, D6, KCK-321;
+// non c'e' un sequence diagram):
+// DettaglioPartita -> gestisciAnnullamento -> PartitaRepository.findById ->
+// verificaAnnullamento (organizzatore, stato, limite di 24 ore) ->
+// PartitaRepository.updateStato(Annullata) -> PrenotazioneControl.liberaSlot
+// -> GestioneTransazioniControl.rimborsaQuote (solo da Completa o
+// Confermata) -> esito alla GUI.
+// La notifica di cancellazione agli iscritti non parte da qui: component.puml
+// non ammette la dipendenza Partite -> Voto e Notifiche e le notifiche le
+// crea il server (decisione su KCK-321, RF_NOT_1).
 import '../../../core/errors/app_exception.dart';
+import '../../pagamenti/domain/gestione_transazioni_control.dart';
 import '../../strutture/domain/gestione_campi_control.dart';
 import 'partita.dart';
+import 'partita_repository.dart';
 import 'prenotazione.dart';
 import 'prenotazione_control.dart';
 
@@ -45,18 +58,59 @@ class ParametriPartitaNonValidiException extends AppException {
   final String campo;
 }
 
-/// Coordina creazione e riepilogo della partita (RF_PAR_1, UC_PAR_1).
+/// Richiesta di annullamento da un Giocatore che non e' l'Organizzatore della
+/// partita (RF_PAR_3, scelta RU2 del Test Plan): la partita non cambia.
+class AnnullamentoNonAutorizzatoException extends AppException {
+  /// Crea l'errore con il messaggio per l'utente.
+  AnnullamentoNonAutorizzatoException()
+    : super(
+        message: "Solo l'organizzatore puo' annullare la partita.",
+        code: 'annullamento_non_autorizzato',
+      );
+}
+
+/// Partita in uno stato da cui lo statechart non ammette l'annullamento
+/// (Annullata o Conclusa, scelta SA3 del Test Plan) o non piu' esistente: la
+/// partita non cambia.
+class PartitaNonAnnullabileException extends AppException {
+  /// Crea l'errore con il messaggio per l'utente.
+  PartitaNonAnnullabileException()
+    : super(
+        message: "Impossibile annullare una partita gia' annullata o conclusa.",
+        code: 'partita_non_annullabile',
+      );
+}
+
+/// Richiesta di annullamento oltre il tempo limite di D5 (scelta TM2 del Test
+/// Plan): la partita resta nel suo stato, lo slot resta prenotato e non parte
+/// nessuna notifica.
+class TempoLimiteAnnullamentoScadutoException extends AppException {
+  /// Crea l'errore con il messaggio per l'utente.
+  TempoLimiteAnnullamentoScadutoException()
+    : super(
+        message:
+            "Tempo limite per l'annullamento scaduto: la partita si puo' "
+            "annullare fino a 24 ore prima dell'inizio.",
+        code: 'tempo_limite_annullamento_scaduto',
+      );
+}
+
+/// Coordina creazione, riepilogo e annullamento della partita (RF_PAR_1,
+/// UC_PAR_1, RF_PAR_3).
 ///
 /// L'id dell'Organizzatore lo passa la GUI, come in GestioneLegaControl: il
 /// Control delle partite non dipende da Gestione Utenza.
 class GestionePartitaControl {
-  /// Crea il Control con PrenotazioneControl e GestioneCampiControl.
+  /// Crea il Control con PrenotazioneControl, GestioneCampiControl,
+  /// PartitaRepository e GestioneTransazioniControl.
   ///
   /// [orologio] restituisce l'ora attuale; nei test si sostituisce per
   /// avere date prevedibili.
   GestionePartitaControl({
     required this.prenotazioneControl,
     required this.gestioneCampiControl,
+    required this.partitaRepository,
+    required this.gestioneTransazioniControl,
     DateTime Function()? orologio,
   }) : _orologio = orologio ?? DateTime.now;
 
@@ -68,6 +122,17 @@ class GestionePartitaControl {
 
   /// Fornisce la tariffa del campo (D26).
   final GestioneCampiControl gestioneCampiControl;
+
+  /// Legge la partita e ne aggiorna lo stato (annullamento, D6).
+  final PartitaRepository partitaRepository;
+
+  /// Rimborsa le quote versate di una partita annullata (RF_PAG_3, D6).
+  final GestioneTransazioniControl gestioneTransazioniControl;
+
+  /// Tempo limite per annullare: fino a 24 ore prima dell'inizio (D5). A 24
+  /// ore esatte non si annulla piu', come nel trigger del database
+  /// `verifica_cambio_stato_partita` (`data_ora - now() > 24 hours`).
+  static const limiteAnnullamento = Duration(hours: 24);
 
   final DateTime Function() _orologio;
 
@@ -151,6 +216,60 @@ class GestionePartitaControl {
       stato: StatoPartita.aperta,
     );
     return prenotazioneControl.prenotaSlot(partita, parametri.campoId);
+  }
+
+  /// Annulla la partita [partitaId] su richiesta del Giocatore [giocatoreId]
+  /// (RF_PAR_3, azione gestisciAnnullamento() dello statechart, D6).
+  ///
+  /// Rilegge la partita per avere stato e data aggiornati, poi
+  /// [verificaAnnullamento]: al primo errore lancia l'eccezione e non scrive
+  /// niente. Se e' annullabile:
+  /// 1. porta la partita ad Annullata (prima di liberare lo slot, perche' la
+  ///    policy RLS libera solo lo slot di una partita gia' Annullata);
+  /// 2. fa liberare lo slot da PrenotazioneControl;
+  /// 3. se la partita era Completa o Confermata chiede il rimborso delle
+  ///    quote versate a GestioneTransazioniControl (le quote nascono solo a
+  ///    Completa, D25; scelta QV2 del Test Plan solo con PROPERTY_SA_PAG).
+  /// Gli errori dei repository (es. rete) si propagano alla GUI.
+  Future<void> gestisciAnnullamento(
+    String partitaId,
+    String giocatoreId,
+  ) async {
+    final partita = await partitaRepository.findById(partitaId);
+    if (partita == null) {
+      throw PartitaNonAnnullabileException();
+    }
+    verificaAnnullamento(partita, giocatoreId);
+
+    await partitaRepository.updateStato(partita.id, StatoPartita.annullata);
+    await prenotazioneControl.liberaSlot(partita.id);
+    if (partita.stato == StatoPartita.completa ||
+        partita.stato == StatoPartita.confermata) {
+      await gestioneTransazioniControl.rimborsaQuote(partita.id);
+    }
+  }
+
+  /// Controlla se [giocatoreId] puo' annullare [partita] adesso, nell'ordine
+  /// delle categorie del Test Plan (RF_PAR_3): organizzatore (RU), stato
+  /// (SA, statechart) e tempo limite (TM, D5).
+  ///
+  /// Lancia [AnnullamentoNonAutorizzatoException],
+  /// [PartitaNonAnnullabileException] o
+  /// [TempoLimiteAnnullamentoScadutoException]; non accede ai repository.
+  /// E' pubblico perche' anche DettaglioPartita deve sapere se mostrare il
+  /// comando di annullamento senza ripetere la logica nella GUI.
+  void verificaAnnullamento(Partita partita, String giocatoreId) {
+    if (partita.giocatoreId != giocatoreId) {
+      throw AnnullamentoNonAutorizzatoException();
+    }
+    final transizioni = StatoPartita.transizioniAmmesse[partita.stato];
+    if (transizioni == null || !transizioni.contains(StatoPartita.annullata)) {
+      throw PartitaNonAnnullabileException();
+    }
+    final mancano = partita.dataOra.difference(_orologio());
+    if (mancano <= limiteAnnullamento) {
+      throw TempoLimiteAnnullamentoScadutoException();
+    }
   }
 
   /// Quota individuale: tariffa oraria x durata dello slot, divisa per i
