@@ -15,6 +15,9 @@
 // - `disponi_accredito`: invia al Gestore il netto della prenotazione (RF_PAG_2).
 // - `rimborsa_quote`: rimborsa le quote versate della partita Annullata
 //   (RF_PAG_3, KCK-323).
+// - `annulla_per_scadenza`: solo con la chiave service role (job pg_cron,
+//   KCK-361). Annulla le partite Completa con una quota scaduta e rimborsa le
+//   quote versate delle partite Annullata (D6, D25, RNF_PRE_3).
 
 import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
 import {
@@ -27,6 +30,12 @@ import {
   leggiSessioneCheckout,
   type SessioneCheckout,
 } from "./stripe_api.ts";
+
+/**
+ * Numero massimo di partite Annullata di cui si ritentano i rimborsi in un giro
+ * del job (decisione dei PM su KCK-361): limita la durata della richiesta.
+ */
+const MAX_PARTITE_PER_GIRO = 20;
 
 /** Formato di un uuid (id delle tabelle), maiuscole o minuscole. */
 const FORMATO_UUID =
@@ -193,7 +202,33 @@ export interface Dipendenze {
   }) => Promise<"creata" | "conflitto">;
   /** Porta la Quota da `versata` a `rimborsata` (D25). */
   aggiornaQuotaRimborsata: (quotaId: string) => Promise<void>;
+  /**
+   * Funzione SQL `annulla_partite_per_scadenza` (KCK-361): id delle partite
+   * annullate in questo giro. Opzionale solo perche' l'oggetto finto dei test
+   * esistenti non la definisce; creaDipendenzeSupabase la implementa sempre.
+   */
+  annullaPartitePerScadenza?: () => Promise<string[]>;
+  /**
+   * Funzione SQL `partite_annullate_da_rimborsare` (KCK-361): al piu' `limite`
+   * partite Annullata con quote versate e senza accredito disposto. Opzionale
+   * per lo stesso motivo di annullaPartitePerScadenza.
+   */
+  leggiPartiteDaRimborsare?: (limite: number) => Promise<string[]>;
 }
+
+/**
+ * Esito del rimborso delle quote di una partita Annullata (passi 2-4 di
+ * rimborsaQuote), comune a `rimborsa_quote` e `annulla_per_scadenza`.
+ */
+type EsitoRimborsiPartita =
+  | { esito: "nessuna_quota_versata" }
+  | { esito: "rimborso_non_ammesso" }
+  | { esito: "rimborso_rifiutato" }
+  | {
+    esito: "rimborso_disposto";
+    quoteRimborsate: number;
+    totaleCentesimi: number;
+  };
 
 /** Evento Stripe ricevuto dal webhook, dopo la verifica della firma. */
 interface EventoStripe {
@@ -311,6 +346,12 @@ export async function gestisciRichiesta(
       /^Bearer\s+/i,
       "",
     );
+    // Il job pg_cron (KCK-361) si autentica con la chiave service role, non con
+    // il JWT di un utente: si confronta con quella dell'ambiente prima di
+    // leggiUtente, senza fidarsi dei claim di un token non verificato.
+    if (token && await eChiaveServizio(token, dipendenze.env)) {
+      return await gestisciRichiestaServizio(req, configurazione, dipendenze);
+    }
     const accountId = token ? await dipendenze.leggiUtente(token) : null;
     if (accountId === null) {
       return rispondiErrore(
@@ -395,6 +436,14 @@ export async function gestisciRichiesta(
           configurazione,
           dipendenze,
         );
+      case "annulla_per_scadenza":
+        // Riservata al job del server: un utente autenticato non la puo' avviare.
+        return rispondiErrore(
+          403,
+          "attore_non_autorizzato",
+          "azione riservata al server",
+          origine,
+        );
       default:
         return rispondiErrore(
           400,
@@ -423,6 +472,77 @@ export async function gestisciRichiesta(
     );
     return rispondiErrore(500, "errore_interno", "errore interno", origine);
   }
+}
+
+/**
+ * Vero se `token` coincide con SUPABASE_SERVICE_ROLE_KEY dell'ambiente.
+ *
+ * Si confrontano le impronte SHA-256 byte per byte senza uscire prima, cosi' il
+ * tempo di risposta non dice quanti caratteri iniziali sono giusti. Se la
+ * variabile manca il confronto non riesce mai.
+ */
+async function eChiaveServizio(
+  token: string,
+  env: (nome: string) => string | undefined,
+): Promise<boolean> {
+  const chiaveServizio = env("SUPABASE_SERVICE_ROLE_KEY");
+  if (!chiaveServizio) {
+    return false;
+  }
+  const codifica = new TextEncoder();
+  const [impronta, improntaAttesa] = await Promise.all([
+    crypto.subtle.digest("SHA-256", codifica.encode(token)),
+    crypto.subtle.digest("SHA-256", codifica.encode(chiaveServizio)),
+  ]);
+  const a = new Uint8Array(impronta);
+  const b = new Uint8Array(improntaAttesa);
+  let differenza = 0;
+  for (let i = 0; i < a.length; i++) {
+    differenza |= a[i] ^ b[i];
+  }
+  return differenza === 0;
+}
+
+/**
+ * Richiesta autenticata con la chiave service role: l'unica azione ammessa e'
+ * `annulla_per_scadenza` del job pg_cron (KCK-361).
+ */
+async function gestisciRichiestaServizio(
+  req: Request,
+  configurazione: Configurazione,
+  dipendenze: Dipendenze,
+): Promise<Response> {
+  const origine = configurazione.origineConsentita;
+  let corpo: unknown;
+  try {
+    corpo = await req.json();
+  } catch {
+    return rispondiErrore(
+      400,
+      "richiesta_non_valida",
+      "corpo della richiesta non valido",
+      origine,
+    );
+  }
+  // Un JSON valido che non e' un oggetto (array, numero, null) e' una
+  // richiesta non valida, come nel ramo utente.
+  if (typeof corpo !== "object" || corpo === null || Array.isArray(corpo)) {
+    return rispondiErrore(
+      400,
+      "richiesta_non_valida",
+      "corpo della richiesta non valido",
+      origine,
+    );
+  }
+  if ((corpo as Record<string, unknown>).azione !== "annulla_per_scadenza") {
+    return rispondiErrore(
+      403,
+      "attore_non_autorizzato",
+      "con la chiave di servizio e' ammessa solo annulla_per_scadenza",
+      origine,
+    );
+  }
+  return await annullaPerScadenza(configurazione, dipendenze);
 }
 
 /**
@@ -1124,6 +1244,9 @@ async function disponiAccredito(
  * `rimborsata`, le altre restano `versata` e una nuova richiesta le riprova
  * (TC_5.3_3). La chiave di idempotenza legata al pagamento originario evita un
  * secondo rimborso della stessa quota se la richiesta si ripete (DG2).
+ *
+ * I passi 2-4 stanno in eseguiRimborsiPartita(), condivisa con il job di
+ * KCK-361; qui restano il passo 1 e la traduzione dell'esito nella risposta.
  */
 async function rimborsaQuote(
   accountId: string,
@@ -1161,15 +1284,56 @@ async function rimborsaQuote(
     );
   }
 
+  // 2-4. Quote versate, accredito, rimborsi: comuni al job di KCK-361.
+  const esito = await eseguiRimborsiPartita(partita, chiave, dipendenze);
+  switch (esito.esito) {
+    case "nessuna_quota_versata":
+      return rispondiErrore(
+        409,
+        "nessuna_quota_versata",
+        "nessuna quota versata da rimborsare",
+        origine,
+      );
+    case "rimborso_non_ammesso":
+      return rispondiErrore(
+        409,
+        "rimborso_non_ammesso",
+        "accredito gia' disposto al Gestore del Campo",
+        origine,
+      );
+    case "rimborso_rifiutato":
+      return rispostaRimborsoRifiutato(origine);
+    case "rimborso_disposto":
+      return rispondi(
+        200,
+        {
+          esito: "rimborso_disposto",
+          quote_rimborsate: esito.quoteRimborsate,
+          totale: esito.totaleCentesimi / 100,
+        },
+        origine,
+      );
+  }
+}
+
+/**
+ * Passi 2-4 del rimborso di una partita Annullata (RF_PAG_3, D6, D25), estratti
+ * da rimborsaQuote perche' li usa anche il job di KCK-361: quote versate,
+ * controllo dell'accredito al Gestore, rimborso su Stripe di ogni quota.
+ *
+ * Restituisce l'esito senza costruire la risposta HTTP: ciascuna azione lo
+ * traduce a modo suo. Gli errori di rete o di Stripe diversi dal rifiuto
+ * (ErroreStripe) e gli errori interni si propagano al chiamante.
+ */
+async function eseguiRimborsiPartita(
+  partita: DatiPartitaRimborso,
+  chiave: string,
+  dipendenze: Dipendenze,
+): Promise<EsitoRimborsiPartita> {
   // 2. Quote versate.
   const quote = await dipendenze.leggiQuoteVersatePartita(partita.id);
   if (quote.length === 0) {
-    return rispondiErrore(
-      409,
-      "nessuna_quota_versata",
-      "nessuna quota versata da rimborsare",
-      origine,
-    );
+    return { esito: "nessuna_quota_versata" };
   }
 
   // 3. Accredito gia' disposto al Gestore: il denaro non e' piu' sulla
@@ -1179,12 +1343,7 @@ async function rimborsaQuote(
       partita.prenotazioneId,
     );
     if (accrediti.some((transazione) => transazione.stato !== "fallita")) {
-      return rispondiErrore(
-        409,
-        "rimborso_non_ammesso",
-        "accredito gia' disposto al Gestore del Campo",
-        origine,
-      );
+      return { esito: "rimborso_non_ammesso" };
     }
   }
 
@@ -1223,12 +1382,12 @@ async function rimborsaQuote(
         errore instanceof ErroreStripe && errore.stato !== null &&
         [400, 402, 404].includes(errore.stato)
       ) {
-        return rispostaRimborsoRifiutato(origine);
+        return { esito: "rimborso_rifiutato" };
       }
       throw errore;
     }
     if (rimborso.status === "failed" || rimborso.status === "canceled") {
-      return rispostaRimborsoRifiutato(origine);
+      return { esito: "rimborso_rifiutato" };
     }
 
     // Un conflitto vuol dire che lo stesso rimborso (stesso id Stripe, grazie
@@ -1245,12 +1404,88 @@ async function rimborsaQuote(
     totaleCentesimi += importoCentesimi;
   }
 
+  return { esito: "rimborso_disposto", quoteRimborsate, totaleCentesimi };
+}
+
+/**
+ * Azione `annulla_per_scadenza` (KCK-361, D6, D25 C13, RNF_PRE_3), chiamata ogni
+ * 5 minuti dal job pg_cron con la chiave service role.
+ *
+ * Ordine delle chiamate (non c'e' sequence diagram):
+ * 1. annullaPartitePerScadenza(): funzione SQL che porta ad Annullata le
+ *    partite Completa con una quota da_versare scaduta e libera lo slot;
+ * 2. leggiPartiteDaRimborsare(): al piu' MAX_PARTITE_PER_GIRO partite Annullata
+ *    con quote versate e senza accredito disposto, comprese quelle di giri
+ *    precedenti e quelle pagate dopo il termine (D6, D25, decisione dei PM su
+ *    KCK-361);
+ * 3. per ogni partita leggiPartitaRimborso() ed eseguiRimborsiPartita(), con la
+ *    chiave Stripe `rimborso_<id del pagamento>` che evita doppi rimborsi.
+ *
+ * Un errore su una partita non ferma le altre: si logga l'id della partita e
+ * l'esito, mai dati personali o chiavi. "Nessuna quota versata" non e' un
+ * errore: la partita resta Annullata senza rimborsi (TC_5.3_2).
+ */
+async function annullaPerScadenza(
+  configurazione: Configurazione,
+  dipendenze: Dipendenze,
+): Promise<Response> {
+  const origine = configurazione.origineConsentita;
+  const { annullaPartitePerScadenza, leggiPartiteDaRimborsare } = dipendenze;
+  if (!annullaPartitePerScadenza || !leggiPartiteDaRimborsare) {
+    console.error("pagamenti: annulla_per_scadenza senza dipendenze del DB");
+    return rispondiErrore(500, "errore_interno", "errore interno", origine);
+  }
+
+  // 1. Annullamento e slot liberato: se fallisce il giro si ferma (500).
+  const annullate = await annullaPartitePerScadenza();
+  console.log(
+    `pagamenti: annulla_per_scadenza partite annullate ${annullate.length}`,
+  );
+
+  // 2-3. Rimborsi, una partita alla volta.
+  const daRimborsare = await leggiPartiteDaRimborsare(MAX_PARTITE_PER_GIRO);
+  let partiteRimborsate = 0;
+  let partiteConErrore = 0;
+  for (const partitaId of daRimborsare) {
+    try {
+      const partita = await dipendenze.leggiPartitaRimborso(partitaId);
+      if (partita === null || partita.stato !== "Annullata") {
+        console.log(
+          `pagamenti: annulla_per_scadenza partita ${partitaId} non piu' da rimborsare`,
+        );
+        continue;
+      }
+      const esito = await eseguiRimborsiPartita(
+        partita,
+        configurazione.chiaveSegretaStripe,
+        dipendenze,
+      );
+      if (esito.esito === "rimborso_disposto") {
+        partiteRimborsate += 1;
+      } else if (esito.esito === "rimborso_rifiutato") {
+        partiteConErrore += 1;
+      }
+      console.log(
+        `pagamenti: annulla_per_scadenza partita ${partitaId} esito ${esito.esito}`,
+      );
+    } catch (errore) {
+      partiteConErrore += 1;
+      const dettaglio = errore instanceof ErroreStripe
+        ? `errore Stripe (stato ${errore.stato ?? "rete"})`
+        : `errore ${errore instanceof Error ? errore.name : ""}`;
+      console.error(
+        `pagamenti: annulla_per_scadenza partita ${partitaId} ${dettaglio}`,
+      );
+    }
+  }
+
   return rispondi(
     200,
     {
-      esito: "rimborso_disposto",
-      quote_rimborsate: quoteRimborsate,
-      totale: totaleCentesimi / 100,
+      esito: "giro_completato",
+      partite_annullate: annullate.length,
+      partite_rimborsate: partiteRimborsate,
+      partite_con_errore: partiteConErrore,
     },
     origine,
   );
@@ -1776,6 +2011,22 @@ function creaDipendenzeSupabase(): Dipendenze {
         .eq("id", quotaId)
         .eq("stato_versamento", "versata");
       if (error) throw new Error(`aggiornaQuotaRimborsata: ${error.code}`);
+    },
+
+    /** Funzione SQL di KCK-361: annulla le partite scadute e ne libera lo slot. */
+    async annullaPartitePerScadenza() {
+      const { data, error } = await db.rpc("annulla_partite_per_scadenza");
+      if (error) throw new Error(`annullaPartitePerScadenza: ${error.code}`);
+      return (data ?? []) as string[];
+    },
+
+    /** Funzione SQL di KCK-361: partite Annullata con quote da rimborsare. */
+    async leggiPartiteDaRimborsare(limite) {
+      const { data, error } = await db.rpc("partite_annullate_da_rimborsare", {
+        p_limite: limite,
+      });
+      if (error) throw new Error(`leggiPartiteDaRimborsare: ${error.code}`);
+      return (data ?? []) as string[];
     },
   };
 }
