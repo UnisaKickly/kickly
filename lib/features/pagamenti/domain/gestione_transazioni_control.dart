@@ -162,6 +162,20 @@ class GestioneTransazioniControl {
     return (quota: quota, quoteMancanti: quoteMancanti);
   }
 
+  /// Restituisce la quota del Giocatore per la partita, o null se non ne ha
+  /// ancora una (la partita non e' Completa o il Giocatore non partecipa).
+  ///
+  /// Metodo aggiunto dai PM (D26): la GUI della partita deve conoscere l'id
+  /// della quota per aprire il pagamento (`/pagamento/:quotaId/:partitaId`) e
+  /// non puo' leggere i repository. Solo lettura, nessuna scrittura (D26).
+  /// Gli errori di rete arrivano come AppException del repository.
+  Future<Quota?> leggiQuotaGiocatore({
+    required String partitaId,
+    required String idGiocatore,
+  }) {
+    return quotaRepository.findByGiocatoreEPartita(idGiocatore, partitaId);
+  }
+
   /// Avvia il pagamento della quota e restituisce l'URL della Checkout.
   ///
   /// Non rilegge lo stato dopo la richiesta: il Giocatore non ha ancora
