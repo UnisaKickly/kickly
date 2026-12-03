@@ -235,9 +235,10 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
 * **Decisione:**
   * **Conferma (C14, C15):** GestioneTransazioniControl, tramite QuotaRepository, conta le quote `da_versare` e verifica "tutte le quote versate". Dopo l'ultimo `registraVersamento()` lo rileva il server (trigger o Edge Function, come in D6), che esegue il flusso di `confermaPrenotazione()` di GestionePartitaControl (C4): partita Confermata, slot `confermato` tramite PrenotazioneControl, accredito al Gestore chiesto a GestioneTransazioniControl (`disponiAccredito()`). Non si aggiunge la dipendenza Pagamenti -> Partite.
   * **Campo (C16):** PrenotazioneControl e GestionePartitaControl chiedono disponibilita' e tariffa a GestioneCampiControl (dipendenza ammessa Partite -> Strutture), che usa `CampoRepository` con i metodi di D22. `component.puml` non cambia.
+    * Elenco dei campi (UC_PAR_1 passo 2, decisione dei PM su KCK-340): D22 non prevedeva un modo per elencarli e l'Organizzatore deve sceglierne uno. Si aggiungono `CampoRepository.findAll()` (tutti i campi, per nome; la policy RLS `campo_select_authenticated` lo consente gia', nessuna migration) e `GestioneCampiControl.visualizzaCampi()`, che la GUI di creazione partita usa per caricare la lista passata a `FormCreazionePartita`.
   * **Notifiche (C20):** alla conferma NotificaControl notifica tutti i Giocatori con Partecipazione `confermata` e il Gestore del Campo (estende C7).
   * **GatewayPagamenti (C21):** e' un'interfaccia del livello Data con `richiediPagamento()` e `disponiAccredito()`, piu' `disponiRimborso(partitaId): EsitoRimborso` (quote rimborsate e totale) per il rimborso di RF_PAG_3, aggiunto con KCK-323 e chiamato da `GestioneTransazioniControl.rimborsaQuote()`; `completaPagamento()` lo fa il Giocatore sulla pagina del fornitore e non e' un metodo.
-* **Ticket coinvolti:** KCK-214 (pagamento e conferma); KCK-235 (creazione partita); KCK-197 (annullamento); KCK-224, KCK-243 (notifiche); KCK-211 (repository C)
+* **Ticket coinvolti:** KCK-214 (pagamento e conferma); KCK-235 (creazione partita); KCK-197 (annullamento); KCK-224, KCK-243 (notifiche); KCK-211 (repository C); KCK-340 (elenco dei campi)
 
 ---
 

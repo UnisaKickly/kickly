@@ -1,5 +1,6 @@
-// Provider di GestionePartitaControl (KCK-340, autorizzato dai PM nel
-// commento su KCK-340).
+// Provider di GestionePartitaControl e di GestioneCampiControl (KCK-340,
+// autorizzati dai PM su KCK-340). Il secondo serve alla GUI per elencare i
+// campi da passare a FormCreazionePartita (KCK-314).
 //
 // Collega gli strati come gestione_lega_provider.dart: crea i repository
 // Supabase (strato Data) e i Control da cui GestionePartitaControl dipende
@@ -21,14 +22,23 @@ import '../../features/strutture/data/supabase_campo_repository.dart';
 import '../../features/strutture/domain/gestione_campi_control.dart';
 import '../persistence/supabase_client_provider.dart';
 
+/// Control dei campi: elenco per la scelta del campo e dati di tariffa e
+/// disponibilita' (RF_PAR_1, decisione dei PM su KCK-340).
+final Provider<GestioneCampiControl> gestioneCampiControlProvider =
+    Provider<GestioneCampiControl>((Ref ref) {
+      return GestioneCampiControl(
+        campoRepository: SupabaseCampoRepository(
+          ref.watch(supabaseClientProvider),
+        ),
+      );
+    });
+
 /// Control di creazione, annullamento e consultazione delle partite
 /// (RF_PAR_1, RF_PAR_3, RF_LEG_4).
 final Provider<GestionePartitaControl> gestionePartitaControlProvider =
     Provider<GestionePartitaControl>((Ref ref) {
       final client = ref.watch(supabaseClientProvider);
-      final gestioneCampiControl = GestioneCampiControl(
-        campoRepository: SupabaseCampoRepository(client),
-      );
+      final gestioneCampiControl = ref.watch(gestioneCampiControlProvider);
       return GestionePartitaControl(
         prenotazioneControl: PrenotazioneControl(
           prenotazioneRepository: SupabasePrenotazioneRepository(client),
