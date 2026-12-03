@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/app_exception.dart';
-import '../../../core/provider/gestione_lega_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
 import '../../strutture/domain/campo.dart';
 import '../domain/gestione_partita_control.dart';
@@ -14,11 +12,12 @@ import '../domain/prenotazione_control.dart';
 ///
 /// Riceve i Campi già caricati e delega validazione, disponibilità e calcolo
 /// della quota a GestionePartitaControl, senza accedere ai Repository.
-class FormCreazionePartita extends ConsumerStatefulWidget {
-  /// Crea il form con il Control, i Campi disponibili e l'eventuale Lega.
+class FormCreazionePartita extends StatefulWidget {
+  /// Crea il form con Control, Campi, Giocatore e l'eventuale Lega.
   const FormCreazionePartita({
     required this.gestionePartitaControl,
     required this.campi,
+    required this.giocatoreId,
     this.legaId,
     this.nomeLega,
     super.key,
@@ -30,6 +29,9 @@ class FormCreazionePartita extends ConsumerStatefulWidget {
   /// Campi caricati dal chiamante tramite il relativo strato Control.
   final List<Campo> campi;
 
+  /// Id del Giocatore autenticato, passato dal router tramite il provider.
+  final String? giocatoreId;
+
   /// Lega preselezionata dal contesto, nulla per una partita senza Lega.
   final String? legaId;
 
@@ -38,12 +40,11 @@ class FormCreazionePartita extends ConsumerStatefulWidget {
 
   @override
   /// Crea lo stato che conserva i dati inseriti durante richieste e retry.
-  ConsumerState<FormCreazionePartita> createState() =>
-      _FormCreazionePartitaState();
+  State<FormCreazionePartita> createState() => _FormCreazionePartitaState();
 }
 
 /// Stato del form: input, validazione, verifica slot ed errori del Control.
-class _FormCreazionePartitaState extends ConsumerState<FormCreazionePartita> {
+class _FormCreazionePartitaState extends State<FormCreazionePartita> {
   static final List<String> _tipologie =
       TipologiaPartita.valori
           .map((String valore) => valore.replaceFirst('v', 'vs'))
@@ -109,7 +110,7 @@ class _FormCreazionePartitaState extends ConsumerState<FormCreazionePartita> {
       );
       if (!mounted) return;
 
-      final String? giocatoreId = ref.read(idGiocatoreAutenticatoProvider)();
+      final String? giocatoreId = widget.giocatoreId;
       if (giocatoreId == null) {
         setState(() {
           _caricamento = false;
@@ -278,12 +279,6 @@ class _FormCreazionePartitaState extends ConsumerState<FormCreazionePartita> {
   @override
   Widget build(BuildContext context) {
     final TextTheme testo = Theme.of(context).textTheme;
-    final double? quota = _campo == null || _numPartecipantiRichiesti == 0
-        ? null
-        : widget.gestionePartitaControl.calcolaQuota(
-            _campo!.tariffaOraria,
-            _numPartecipantiRichiesti,
-          );
 
     return Scaffold(
       appBar: AppBar(
@@ -362,11 +357,13 @@ class _FormCreazionePartitaState extends ConsumerState<FormCreazionePartita> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'Quota stimata a giocatore',
+                    'Tariffa del campo',
                     style: TextStyle(color: ColoriKickly.testoSecondario),
                   ),
                   Text(
-                    quota == null ? '—' : _formattaEuro(quota),
+                    _campo == null
+                        ? '—'
+                        : '${_formattaEuro(_campo!.tariffaOraria)} / ora',
                     style: const TextStyle(
                       color: ColoriKickly.testo,
                       fontSize: 18,
@@ -374,6 +371,18 @@ class _FormCreazionePartitaState extends ConsumerState<FormCreazionePartita> {
                     ),
                   ),
                 ],
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'La quota individuale esatta sarà calcolata dal Control '
+                  'nel riepilogo.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: ColoriKickly.testoSecondario,
+                    fontSize: 12,
+                  ),
+                ),
               ),
               const SizedBox(height: 8),
               FilledButton(

@@ -6,6 +6,7 @@
 // usa una sessione finta. L'implementazione vera e' SessioneAutenticazione
 // (lib/core/provider/autenticazione_provider.dart), sopra AutenticazioneControl.
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app.dart';
@@ -22,6 +23,7 @@ import '../../features/utenza/domain/registrazione_control.dart';
 import '../../features/utenza/presentation/form_onboarding.dart';
 import '../../features/utenza/presentation/form_player_card.dart';
 import '../../features/utenza/presentation/impostazioni_account.dart';
+import '../provider/autenticazione_provider.dart';
 import '../theme/tema_kickly.dart';
 
 /// Espone lo stato minimo di autenticazione richiesto dal router.
@@ -204,9 +206,14 @@ class AppRouter {
                    'dei campi. Torna indietro e riapri il modulo.',
                  );
                }
+               final String? giocatoreId = ProviderScope.containerOf(
+                 context,
+                 listen: false,
+               ).read(autenticazioneControlProvider).idAccountAutenticato;
                return FormCreazionePartita(
                  gestionePartitaControl: dati.gestionePartitaControl,
                  campi: dati.campi,
+                 giocatoreId: giocatoreId,
                  legaId: dati.legaId,
                  nomeLega: dati.nomeLega,
                );
