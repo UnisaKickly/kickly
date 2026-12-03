@@ -21,6 +21,13 @@ abstract interface class QuotaRepository {
   /// Cerca l'unica quota associata alla partecipazione indicata.
   Future<Quota?> findByPartecipazione(String partecipazioneId);
 
+  /// Cerca la quota del Giocatore per la partita indicata, o null se la
+  /// partecipazione non ha ancora una quota (la partita non e' Completa).
+  ///
+  /// Serve a leggere l'id della quota da pagare partendo da partita e
+  /// Giocatore; con la RLS `quota_select_own` il client vede solo le proprie.
+  Future<Quota?> findByGiocatoreEPartita(String giocatoreId, String partitaId);
+
   /// Restituisce le quote ancora da versare delle partecipazioni della partita.
   Future<List<Quota>> findDaVersareByPartita(String partitaId);
 
