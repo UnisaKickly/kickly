@@ -48,6 +48,23 @@ export interface SessioneCheckout {
   id: string;
   url: string | null;
   status: StatoSessioneCheckout;
+  /**
+   * PaymentIntent creato dalla sessione completata: serve al rimborso
+   * (RF_PAG_3, KCK-323). Null finche' il Giocatore non ha pagato.
+   */
+  paymentIntent: string | null;
+}
+
+/** Dati del rimborso Stripe di una Quota (RF_PAG_3). */
+export interface RimborsoStripe {
+  id: string;
+  /** Stato del refund su Stripe: succeeded, pending, failed, canceled... */
+  status: string;
+}
+
+/** Dati del transfer Stripe destinato al Gestore del Campo. */
+export interface TransferAccredito {
+  id: string;
 }
 
 /**
@@ -173,6 +190,77 @@ export async function leggiSessioneCheckout(
 }
 
 /**
+ * Dispone il transfer Stripe al Gestore per la prenotazione indicata (RF_PAG_2).
+ *
+ * L'importo netto e l'account destinatario sono letti dal server. La chiave
+ * stabile per prenotazione fa restituire a Stripe lo stesso transfer se una
+ * richiesta viene ripetuta, evitando un secondo accredito (DG2).
+ */
+export async function disponiTransferAccredito(
+  fetchStripe: Fetch,
+  chiaveSegreta: string,
+  dati: {
+    importoCentesimi: number;
+    idAccountPagamenti: string;
+    partitaId: string;
+    chiaveIdempotenza: string;
+  },
+): Promise<TransferAccredito> {
+  const json = await chiamaStripe(
+    fetchStripe,
+    chiaveSegreta,
+    "POST",
+    "/transfers",
+    {
+      amount: String(dati.importoCentesimi),
+      currency: "eur",
+      destination: dati.idAccountPagamenti,
+      transfer_group: dati.partitaId,
+    },
+    dati.chiaveIdempotenza,
+  );
+  if (typeof json.id !== "string") {
+    throw new ErroreStripe(null);
+  }
+  return { id: json.id };
+}
+
+/**
+ * Rimborsa il pagamento di una Quota versata (RF_PAG_3, KCK-323).
+ *
+ * Il rimborso si crea sul PaymentIntent della Checkout Session del pagamento
+ * originario, con l'importo letto dal server. La chiave di idempotenza e'
+ * legata alla Transazione di pagamento (`rimborso_<id>`): una richiesta
+ * ripetuta restituisce lo stesso refund e la Quota non si rimborsa due volte
+ * (DG2). I tempi di accredito al Giocatore (RNF_PRE_3) sono quelli di Stripe.
+ */
+export async function creaRimborsoStripe(
+  fetchStripe: Fetch,
+  chiaveSegreta: string,
+  dati: {
+    paymentIntent: string;
+    importoCentesimi: number;
+    chiaveIdempotenza: string;
+  },
+): Promise<RimborsoStripe> {
+  const json = await chiamaStripe(
+    fetchStripe,
+    chiaveSegreta,
+    "POST",
+    "/refunds",
+    {
+      payment_intent: dati.paymentIntent,
+      amount: String(dati.importoCentesimi),
+    },
+    dati.chiaveIdempotenza,
+  );
+  if (typeof json.id !== "string" || typeof json.status !== "string") {
+    throw new ErroreStripe(null);
+  }
+  return { id: json.id, status: json.status };
+}
+
+/**
  * Collega l'account Stripe del Gestore del Campo (D3) e restituisce l'URL
  * dell'onboarding ospitato da Stripe.
  *
@@ -256,9 +344,21 @@ function leggiSessione(json: Record<string, unknown>): SessioneCheckout {
   ) {
     throw new ErroreStripe(null);
   }
+  // payment_intent e' un id, oppure un oggetto se la risposta e' espansa.
+  const intent = json.payment_intent as unknown;
+  let paymentIntent: string | null = null;
+  if (typeof intent === "string") {
+    paymentIntent = intent;
+  } else if (
+    typeof intent === "object" && intent !== null &&
+    typeof (intent as { id?: unknown }).id === "string"
+  ) {
+    paymentIntent = (intent as { id: string }).id;
+  }
   return {
     id: json.id,
     url: typeof json.url === "string" ? json.url : null,
     status: stato,
+    paymentIntent,
   };
 }

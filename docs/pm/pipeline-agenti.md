@@ -23,7 +23,7 @@ con `KCK-<n>: ` (vedi CONTRIBUTING.md, sezione 1).
 
 **Ogni ticket e' autonomo**: dice cosa leggere, cosa toccare, come verificare e
 contiene il prompt per l'IA. Si fanno solo i passi che il ticket prevede (un
-ticket di configurazione, per esempio, non ha test frame ne' class diagram).
+ticket di configurazione, per esempio, non ha test case ne' class diagram).
 
 In tutti i casi il codice arriva su `develop` solo con una PR che passa la CI e
 viene approvata da un PM.
@@ -37,12 +37,12 @@ servono solo per segnalare bug (modulo **Bug**).
 
 | # | Chi | Gesto | Risultato |
 |---|---|---|---|
-| 0 | Team (con un agente in sola lettura) | Controllo di coerenza dei modelli (KCK-221) | Incoerenze tra caso d'uso, sequence, class diagram e category partition, decise dal team prima di implementare |
+| 0 | Team (con un agente in sola lettura) | Controllo di coerenza dei modelli (KCK-221) | Incoerenze tra caso d'uso, sequence, class diagram e test case (Test Plan e TCS), decise dal team prima di implementare |
 | 1 | Sviluppatore | Prende il ticket su Jira e crea il branch `<tipo>/KCK-<n>-...` da `develop` aggiornato | Branch collegato al ticket |
 | 2 | Sviluppatore + agente | Chiede all'agente un **piano** (nessun file modificato), seguendo la sezione "Procedura con l'agente" del ticket | Piano scritto |
 | 3 | Persona indicata nel ticket | Approva il piano; il nome va nella PR ("Piano approvato da") | Via libera all'implementazione |
 | 4 | Agente, rivisto dallo sviluppatore | Implementa solo l'ambito approvato | Codice sul branch |
-| 5 | Tester (`.claude/agents/tester.md`: agente in Claude Code, con altre IA sessione nuova con il contenuto del file come prima istruzione) o sviluppatore | Scrive un test per ogni test frame (TF) del ticket | Test nel branch |
+| 5 | Tester (`.claude/agents/tester.md`: agente in Claude Code, con altre IA sessione nuova con il contenuto del file come prima istruzione) o sviluppatore | Scrive un test per ogni test case (TC) del ticket | Test nel branch |
 | 6 | Sviluppatore | `dart format .`, `flutter analyze`, `flutter test` in locale; revisore (`.claude/agents/revisore.md`, come per il tester, in una sessione nuova) | Controlli verdi, esito del revisore |
 | 7 | Sviluppatore | Apre la PR verso `develop` con il template compilato; ticket Jira in **In revisione** | CI sulla PR |
 | 8 | Un PM (Mario Celzo o Renato Mancino) diverso dall'autore; i compagni e i referenti possono revisionare e commentare | Revisiona e approva | Merge consentito dalle regole del branch |
@@ -55,13 +55,13 @@ servono solo per segnalare bug (modulo **Bug**).
 | `AGENTS.md`, `CLAUDE.md` | Istruzioni comuni: stack, comandi, regole sempre / chiedi prima / mai, quando un task e' finito |
 | `.claude/agents/tester.md`, `revisore.md` | Ruoli in contesto separato (tester e revisore): agenti in Claude Code; con Codex, Copilot o altre IA si usa il contenuto del file come prima istruzione di una sessione nuova |
 | `.github/workflows/copilot-setup-steps.yml` | Ambiente per il Copilot coding agent |
-| `.github/workflows/ci.yml` | Nome del branch, DG9, avvisi su test e dipendenze modificati, tracciabilita' dei test frame, format/analyze/test, build web; su push anche build Android (debug) e, se cambia `supabase/`, test del database e delle Edge Functions |
+| `.github/workflows/ci.yml` | Nome del branch, DG9, avvisi su test e dipendenze modificati, tracciabilita' dei test case, format/analyze/test, build web; su push anche build Android (debug) e, se cambia `supabase/`, test del database e delle Edge Functions |
 | `.github/workflows/cd.yml`, `release.yml` | Rilascio: Pages, APK (Artifacts e GitHub Release), PR settimanale `develop` -> `main` |
 | `.github/actions/setup-flutter/action.yml` | Azione composita: versione di Flutter fissata in un solo punto, usata da CI, CD e Copilot |
 | `.github/dependabot.yml` | Aggiornamenti settimanali di action e dipendenze Dart (PR da approvare come le altre) |
 | `.github/pull_request_template.md`, `.github/CODEOWNERS` | Tracciabilita' nella PR e approvazioni obbligatorie |
 | `.github/ISSUE_TEMPLATE/bug.yml`, `config.yml` | Modulo per le segnalazioni di bug |
-| `scripts/tracciabilita.sh` | Tabella test frame -> test (anche nel riepilogo della CI) |
+| `scripts/tracciabilita.sh` | Tabella test case -> test (anche nel riepilogo della CI) |
 | `docs/fonti/` | RAD v2.9 e SDD v1.4 (e v1.0 come storico), da cui si ricavano i file di testo in `docs/` |
 | `docs/modelli/class_diagram_sdd.md` | Class diagram dell'SDD in testo, con la mappatura sul database |
 
@@ -105,7 +105,7 @@ servono solo per segnalare bug (modulo **Bug**).
 |---|---|
 | PR accettate senza modifiche sostanziali | Revisioni con Approve al primo giro |
 | Giri di revisione per PR | Richieste di modifica nella PR |
-| Test frame coperti | Riepilogo CI, sezione "Tracciabilita' test frame" |
+| Test case coperti | Riepilogo CI, sezione "Tracciabilita' test case" |
 | Fallimenti della CI al primo push | Checks della PR |
 | Tentativi dell'agente, agente interrotto | Template della PR |
 | Modifiche ai modelli durante l'implementazione | PR che toccano `docs/modelli` |
@@ -113,7 +113,7 @@ servono solo per segnalare bug (modulo **Bug**).
 ## 6. Definition of Done di un task svolto con agenti
 
 Piano approvato prima dell'implementazione; nomi del class diagram e dipendenze
-dell'SDD rispettati (controllati con il revisore); un test per ogni test frame e
+dell'SDD rispettati (controllati con il revisore); un test per ogni test case e
 CI verde; nessun test esistente modificato senza motivo scritto nella PR;
 nessuna dipendenza nuova non approvata da un PM; modelli aggiornati nella stessa
 PR; PR con RF/UC, artefatti ed esito del revisore; approvazione di un PM

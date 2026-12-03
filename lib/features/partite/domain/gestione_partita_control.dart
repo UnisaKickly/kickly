@@ -1,0 +1,438 @@
+// Control GestionePartitaControl della tabella degli oggetti del RAD
+// (UC_PAR_1): coordina la creazione della partita e il riepilogo dei costi.
+//
+// Ordine delle chiamate (SD_UC_PAR_1):
+// FormCreazionePartita -> richiediRiepilogo -> validazione (D7) ->
+// PrenotazioneControl.verificaSlot -> GestioneCampiControl.getTariffa (D26)
+// -> calcolaQuota -> riepilogo alla GUI.
+// FormCreazionePartita -> finalizzaCreazione -> PrenotazioneControl.prenotaSlot
+// (una sola operazione atomica che crea Partita e Prenotazione, decisione C
+// di KCK-313) -> esito alla GUI.
+//
+// La Partecipazione dell'Organizzatore e la commissione non le crea questo
+// Control: le fanno i trigger del database (decisioni dei PM su KCK-313, D25).
+//
+// Annullamento (RF_PAR_3, statechart SCD_PAR_StatoPartita, D5, D6, KCK-321;
+// non c'e' un sequence diagram):
+// DettaglioPartita -> gestisciAnnullamento -> PartitaRepository.findById ->
+// verificaAnnullamento (organizzatore, stato, limite di 24 ore) ->
+// PartitaRepository.updateStato(Annullata) -> PrenotazioneControl.liberaSlot
+// -> GestioneTransazioniControl.rimborsaQuote (solo da Completa o
+// Confermata) -> esito alla GUI.
+// La notifica di cancellazione agli iscritti non parte da qui: component.puml
+// non ammette la dipendenza Partite -> Voto e Notifiche e le notifiche le
+// crea il server (decisione su KCK-321, RF_NOT_1).
+//
+// Consultazione delle partite di una lega (RF_LEG_4, decisione dei PM su KCK-340; non c'e' un
+// sequence diagram): DashboardLega -> GestioneLegaControl
+// .visualizzaDashboardLega -> visualizzaPartiteLega ->
+// PartitaRepository.findByLega -> prossime e storico alla GUI.
+import '../../../core/errors/app_exception.dart';
+import '../../pagamenti/domain/gestione_transazioni_control.dart';
+import '../../strutture/domain/gestione_campi_control.dart';
+import 'partita.dart';
+import 'partita_repository.dart';
+import 'prenotazione.dart';
+import 'prenotazione_control.dart';
+
+/// Parametri della partita mancanti o non validi (DECISIONI_RAD D7).
+///
+/// Il sistema non crea la partita e non verifica lo slot; [campo] dice alla
+/// GUI quale campo del form correggere (FormCreazionePartita).
+class ParametriPartitaNonValidiException extends AppException {
+  /// Crea l'errore per il campo del form indicato, con il messaggio da
+  /// mostrare all'utente.
+  ParametriPartitaNonValidiException({
+    required this.campo,
+    required super.message,
+  }) : super(code: 'parametri_partita_non_validi');
+
+  /// Campo "data e ora" del form.
+  static const campoDataOra = 'dataOra';
+
+  /// Campo "struttura sportiva" del form.
+  static const campoCampo = 'campo';
+
+  /// Campo "tipologia" del form.
+  static const campoTipologia = 'tipologia';
+
+  /// Campo "numero di partecipanti" del form.
+  static const campoNumPartecipantiRichiesti = 'numPartecipantiRichiesti';
+
+  /// Campo del form da correggere, uno dei valori `campo...` sopra.
+  final String campo;
+}
+
+/// Richiesta di annullamento da un Giocatore che non e' l'Organizzatore della
+/// partita (RF_PAR_3, scelta RU2 del Test Plan): la partita non cambia.
+class AnnullamentoNonAutorizzatoException extends AppException {
+  /// Crea l'errore con il messaggio per l'utente.
+  AnnullamentoNonAutorizzatoException()
+    : super(
+        message: "Solo l'organizzatore puo' annullare la partita.",
+        code: 'annullamento_non_autorizzato',
+      );
+}
+
+/// Partita in uno stato da cui lo statechart non ammette l'annullamento
+/// (Annullata o Conclusa, scelta SA3 del Test Plan) o non piu' esistente: la
+/// partita non cambia.
+class PartitaNonAnnullabileException extends AppException {
+  /// Crea l'errore con il messaggio per l'utente.
+  PartitaNonAnnullabileException()
+    : super(
+        message: "Impossibile annullare una partita gia' annullata o conclusa.",
+        code: 'partita_non_annullabile',
+      );
+}
+
+/// Richiesta di annullamento oltre il tempo limite di D5 (scelta TM2 del Test
+/// Plan): la partita resta nel suo stato, lo slot resta prenotato e non parte
+/// nessuna notifica.
+class TempoLimiteAnnullamentoScadutoException extends AppException {
+  /// Crea l'errore con il messaggio per l'utente.
+  TempoLimiteAnnullamentoScadutoException()
+    : super(
+        message:
+            "Tempo limite per l'annullamento scaduto: la partita si puo' "
+            "annullare fino a 24 ore prima dell'inizio.",
+        code: 'tempo_limite_annullamento_scaduto',
+      );
+}
+
+/// Coordina creazione, riepilogo e annullamento della partita (RF_PAR_1,
+/// UC_PAR_1, RF_PAR_3).
+///
+/// L'id dell'Organizzatore lo passa la GUI, come in GestioneLegaControl: il
+/// Control delle partite non dipende da Gestione Utenza.
+class GestionePartitaControl {
+  /// Crea il Control con PrenotazioneControl, GestioneCampiControl,
+  /// PartitaRepository e GestioneTransazioniControl.
+  ///
+  /// [orologio] restituisce l'ora attuale; nei test si sostituisce per
+  /// avere date prevedibili.
+  GestionePartitaControl({
+    required this.prenotazioneControl,
+    required this.gestioneCampiControl,
+    required this.partitaRepository,
+    required this.gestioneTransazioniControl,
+    DateTime Function()? orologio,
+  }) : _orologio = orologio ?? DateTime.now;
+
+  /// Numero massimo di partecipanti di una partita (decisione F di KCK-313).
+  static const numMassimoPartecipanti = 30;
+
+  /// Verifica e prenota lo slot del campo (SD_UC_PAR_1).
+  final PrenotazioneControl prenotazioneControl;
+
+  /// Fornisce la tariffa del campo (D26).
+  final GestioneCampiControl gestioneCampiControl;
+
+  /// Legge la partita e ne aggiorna lo stato (annullamento, D6).
+  final PartitaRepository partitaRepository;
+
+  /// Rimborsa le quote versate di una partita annullata (RF_PAG_3, D6).
+  final GestioneTransazioniControl gestioneTransazioniControl;
+
+  /// Tempo limite per annullare: fino a 24 ore prima dell'inizio (D5). A 24
+  /// ore esatte non si annulla piu', come nel trigger del database
+  /// `verifica_cambio_stato_partita` (`data_ora - now() > 24 hours`).
+  static const limiteAnnullamento = Duration(hours: 24);
+
+  final DateTime Function() _orologio;
+
+  /// Valida i parametri e restituisce il riepilogo con la quota individuale
+  /// (UC_PAR_1 passi 1-3).
+  ///
+  /// I parametri del form possono essere vuoti (null): in quel caso, come per
+  /// i valori non validi, lancia [ParametriPartitaNonValidiException] prima
+  /// di qualsiasi chiamata ai repository (D7). Privacy e lega non si
+  /// validano qui: il Test Plan non ha scelte di errore per la privacy e
+  /// "pubblica senza lega" lo garantisce il CHECK del database (D24).
+  Future<({double tariffaOraria, double quotaIndividuale})> richiediRiepilogo({
+    required DateTime? dataOra,
+    required String? campoId,
+    required String? tipologia,
+    required int? numPartecipantiRichiesti,
+    required String privacy,
+    String? legaId,
+  }) async {
+    final parametri = _validaParametri(
+      dataOra: dataOra,
+      campoId: campoId,
+      tipologia: tipologia,
+      numPartecipantiRichiesti: numPartecipantiRichiesti,
+    );
+    await prenotazioneControl.verificaSlot(
+      parametri.campoId,
+      parametri.dataOra,
+    );
+    final tariffaOraria = await gestioneCampiControl.getTariffa(
+      parametri.campoId,
+    );
+    if (tariffaOraria == null) {
+      // Il campo e' stato rimosso dopo la verifica dello slot: struttura non
+      // disponibile (UC_PAR_1 A1, scelta DC2), la stessa eccezione di
+      // verificaSlot per un campo che non c'e' piu'.
+      throw SlotNonDisponibileException(const []);
+    }
+    return (
+      tariffaOraria: tariffaOraria,
+      quotaIndividuale: calcolaQuota(
+        tariffaOraria,
+        parametri.numPartecipantiRichiesti,
+      ),
+    );
+  }
+
+  /// Crea la partita con stato "Aperta" e ne prenota lo slot (UC_PAR_1
+  /// passi 4-5), dopo la conferma del riepilogo.
+  ///
+  /// Rivalida i parametri senza chiamare i repository (il tempo puo' essere
+  /// passato dal riepilogo) e chiama PrenotazioneControl.prenotaSlot, che
+  /// crea Partita e Prenotazione con una sola operazione atomica (decisione
+  /// C). [giocatoreId] e' l'Organizzatore; la tipologia si salva nel formato
+  /// del database ("5vs5" -> "5v5"). Restituisce le righe salvate, con id e
+  /// importi assegnati dal database. Errori: quelli della validazione e di
+  /// prenotaSlot (slot preso nel frattempo, rete).
+  Future<({Partita partita, Prenotazione prenotazione})> finalizzaCreazione({
+    required DateTime? dataOra,
+    required String? campoId,
+    required String? tipologia,
+    required int? numPartecipantiRichiesti,
+    required String privacy,
+    String? legaId,
+    required String giocatoreId,
+  }) async {
+    final parametri = _validaParametri(
+      dataOra: dataOra,
+      campoId: campoId,
+      tipologia: tipologia,
+      numPartecipantiRichiesti: numPartecipantiRichiesti,
+    );
+    final partita = Partita(
+      id: '',
+      giocatoreId: giocatoreId,
+      legaId: legaId,
+      dataOra: parametri.dataOra,
+      tipologia: parametri.tipologia,
+      privacy: privacy,
+      numPartecipantiRichiesti: parametri.numPartecipantiRichiesti,
+      stato: StatoPartita.aperta,
+    );
+    return prenotazioneControl.prenotaSlot(partita, parametri.campoId);
+  }
+
+  /// Annulla la partita [partitaId] su richiesta del Giocatore [giocatoreId]
+  /// (RF_PAR_3, azione gestisciAnnullamento() dello statechart, D6).
+  ///
+  /// Rilegge la partita per avere stato e data aggiornati, poi
+  /// [verificaAnnullamento]: al primo errore lancia l'eccezione e non scrive
+  /// niente. Se e' annullabile:
+  /// 1. porta la partita ad Annullata (prima di liberare lo slot, perche' la
+  ///    policy RLS libera solo lo slot di una partita gia' Annullata);
+  /// 2. fa liberare lo slot da PrenotazioneControl;
+  /// 3. se la partita era Completa o Confermata chiede il rimborso delle
+  ///    quote versate a GestioneTransazioniControl (le quote nascono solo a
+  ///    Completa, D25; scelta QV2 del Test Plan solo con PROPERTY_SA_PAG);
+  ///    se il server non trova quote versate l'annullamento resta riuscito
+  ///    ([NessunaQuotaVersataException] si ignora, TC_5.3_2).
+  /// Gli errori dei repository (es. rete) si propagano alla GUI.
+  Future<void> gestisciAnnullamento(
+    String partitaId,
+    String giocatoreId,
+  ) async {
+    final partita = await partitaRepository.findById(partitaId);
+    if (partita == null) {
+      throw PartitaNonAnnullabileException();
+    }
+    verificaAnnullamento(partita, giocatoreId);
+
+    await partitaRepository.updateStato(partita.id, StatoPartita.annullata);
+    await prenotazioneControl.liberaSlot(partita.id);
+    if (partita.stato == StatoPartita.completa ||
+        partita.stato == StatoPartita.confermata) {
+      try {
+        await gestioneTransazioniControl.rimborsaQuote(partita.id);
+      } on NessunaQuotaVersataException {
+        // Partita senza quote versate: l'annullamento e' riuscito e non
+        // parte nessun rimborso (TC_5.3_2, KCK-323). Gli altri errori del
+        // rimborso (es. RimborsoNonRiuscitoException) arrivano alla GUI.
+      }
+    }
+  }
+
+  /// Controlla se [giocatoreId] puo' annullare [partita] adesso, nell'ordine
+  /// delle categorie del Test Plan (RF_PAR_3): organizzatore (RU), stato
+  /// (SA, statechart) e tempo limite (TM, D5).
+  ///
+  /// Lancia [AnnullamentoNonAutorizzatoException],
+  /// [PartitaNonAnnullabileException] o
+  /// [TempoLimiteAnnullamentoScadutoException]; non accede ai repository.
+  /// E' pubblico perche' anche DettaglioPartita deve sapere se mostrare il
+  /// comando di annullamento senza ripetere la logica nella GUI.
+  void verificaAnnullamento(Partita partita, String giocatoreId) {
+    if (partita.giocatoreId != giocatoreId) {
+      throw AnnullamentoNonAutorizzatoException();
+    }
+    final transizioni = StatoPartita.transizioniAmmesse[partita.stato];
+    if (transizioni == null || !transizioni.contains(StatoPartita.annullata)) {
+      throw PartitaNonAnnullabileException();
+    }
+    final mancano = partita.dataOra.difference(_orologio());
+    if (mancano <= limiteAnnullamento) {
+      throw TempoLimiteAnnullamentoScadutoException();
+    }
+  }
+
+  /// Quota individuale: tariffa oraria x durata dello slot, divisa per i
+  /// partecipanti e arrotondata per eccesso al centesimo (D25, decisione D).
+  ///
+  /// Si calcola in centesimi interi per evitare errori di arrotondamento dei
+  /// double (es. 70,00 / 12 = 5,84 e non 5,83). La commissione non c'entra:
+  /// la calcola il trigger del database sulla Prenotazione.
+  double calcolaQuota(double tariffaOraria, int numPartecipantiRichiesti) {
+    if (numPartecipantiRichiesti <= 0) {
+      throw ArgumentError.value(
+        numPartecipantiRichiesti,
+        'numPartecipantiRichiesti',
+        'deve essere positivo',
+      );
+    }
+    final costoCentesimi =
+        (tariffaOraria * 100).round() * PrenotazioneControl.durataSlot.inHours;
+    final quotaCentesimi =
+        (costoCentesimi + numPartecipantiRichiesti - 1) ~/
+        numPartecipantiRichiesti;
+    return quotaCentesimi / 100;
+  }
+
+  /// Controlla i parametri obbligatori nell'ordine del form; al primo errore
+  /// lancia [ParametriPartitaNonValidiException] con il campo da correggere.
+  /// Restituisce i parametri validati, con la tipologia nel formato del
+  /// database.
+  ({
+    DateTime dataOra,
+    String campoId,
+    String tipologia,
+    int numPartecipantiRichiesti,
+  })
+  _validaParametri({
+    required DateTime? dataOra,
+    required String? campoId,
+    required String? tipologia,
+    required int? numPartecipantiRichiesti,
+  }) {
+    // TC_3.1_2: data e ora mancanti.
+    if (dataOra == null) {
+      throw ParametriPartitaNonValidiException(
+        campo: ParametriPartitaNonValidiException.campoDataOra,
+        message: 'Data e ora della partita sono obbligatorie.',
+      );
+    }
+    // TC_3.1_1: data e ora nel passato (D7).
+    final adesso = _orologio();
+    if (!dataOra.isAfter(adesso)) {
+      throw ParametriPartitaNonValidiException(
+        campo: ParametriPartitaNonValidiException.campoDataOra,
+        message: 'Seleziona una data e un orario futuri validi.',
+      );
+    }
+    // Scelta DT2 "troppo ravvicinata": anticipo minimo (decisione E).
+    if (dataOra.isBefore(adesso.add(PrenotazioneControl.anticipoMinimo))) {
+      throw ParametriPartitaNonValidiException(
+        campo: ParametriPartitaNonValidiException.campoDataOra,
+        message:
+            'La partita va creata almeno '
+            '${PrenotazioneControl.anticipoMinimo.inHours} ore prima '
+            "dell'inizio.",
+      );
+    }
+    // TC_3.1_3: struttura sportiva non selezionata.
+    if (campoId == null || campoId.trim().isEmpty) {
+      throw ParametriPartitaNonValidiException(
+        campo: ParametriPartitaNonValidiException.campoCampo,
+        message: 'Seleziona un campo.',
+      );
+    }
+    // TC_3.1_5: tipologia non selezionata o non tra quelle ammesse.
+    final tipologiaDb = _tipologiaPerDatabase(tipologia);
+    if (tipologiaDb == null) {
+      throw ParametriPartitaNonValidiException(
+        campo: ParametriPartitaNonValidiException.campoTipologia,
+        message: 'Seleziona una tipologia (es. 5vs5, 7vs7, 11vs11).',
+      );
+    }
+    // TC_3.1_4: numero pari, almeno 2n della tipologia e al massimo 30
+    // (D7, decisione F).
+    final minimo = 2 * _giocatoriPerSquadra(tipologiaDb);
+    final numero = numPartecipantiRichiesti;
+    if (numero == null ||
+        numero.isOdd ||
+        numero < minimo ||
+        numero > numMassimoPartecipanti) {
+      throw ParametriPartitaNonValidiException(
+        campo: ParametriPartitaNonValidiException.campoNumPartecipantiRichiesti,
+        message:
+            'Il numero di partecipanti deve essere pari, tra $minimo e '
+            '$numMassimoPartecipanti per il ${_tipologiaPerUtente(tipologiaDb)}.',
+      );
+    }
+    return (
+      dataOra: dataOra,
+      campoId: campoId,
+      tipologia: tipologiaDb,
+      numPartecipantiRichiesti: numero,
+    );
+  }
+
+  /// Converte la tipologia della GUI ("5vs5", come nei casi d'uso) nel valore
+  /// del database ("5v5", [TipologiaPartita]); accetta anche il valore del
+  /// database. Restituisce null se la tipologia e' vuota o non ammessa.
+  static String? _tipologiaPerDatabase(String? tipologia) {
+    if (tipologia == null) return null;
+    final valore = tipologia.trim().replaceFirst('vs', 'v');
+    return TipologiaPartita.valori.contains(valore) ? valore : null;
+  }
+
+  /// Giocatori in campo per squadra di una tipologia del database (es. 5 per
+  /// "5v5").
+  static int _giocatoriPerSquadra(String tipologiaDb) {
+    return int.parse(tipologiaDb.split('v').first);
+  }
+
+  /// Riporta la tipologia del database nel formato dei casi d'uso ("5vs5")
+  /// per i messaggi all'utente.
+  static String _tipologiaPerUtente(String tipologiaDb) {
+    return tipologiaDb.replaceFirst('v', 'vs');
+  }
+
+  /// Restituisce le partite della lega [idLega] divise in prossime e storico
+  /// (RF_LEG_4, consultazione assegnata a questo Control dai PM su KCK-340,
+  /// come le altre consultazioni di partite di D4).
+  ///
+  /// Il filtro e' per stato, non per data (decisione dei PM su KCK-340):
+  /// [prossime] sono le partite Aperta, Completa e Confermata in ordine di
+  /// dataOra crescente; [storico] solo le Conclusa (gli incontri svolti,
+  /// D17), dalla piu' recente. Le Annullata non compaiono: non si sono
+  /// giocate. Non controlla l'appartenenza alla lega, perche' Partite non
+  /// puo' dipendere da Leghe (component.puml): la verifica GestioneLegaControl
+  /// prima di chiamarlo. Gli errori di rete arrivano come AppException del
+  /// repository.
+  Future<({List<Partita> prossime, List<Partita> storico})>
+  visualizzaPartiteLega(String idLega) async {
+    final List<Partita> partite = await partitaRepository.findByLega(idLega);
+    const statiProssime = {
+      StatoPartita.aperta,
+      StatoPartita.completa,
+      StatoPartita.confermata,
+    };
+    final List<Partita> prossime =
+        partite.where((Partita p) => statiProssime.contains(p.stato)).toList()
+          ..sort((Partita a, Partita b) => a.dataOra.compareTo(b.dataOra));
+    final List<Partita> storico =
+        partite.where((Partita p) => p.stato == StatoPartita.conclusa).toList()
+          ..sort((Partita a, Partita b) => b.dataOra.compareTo(a.dataOra));
+    return (prossime: prossime, storico: storico);
+  }
+}

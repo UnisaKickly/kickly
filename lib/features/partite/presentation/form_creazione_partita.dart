@@ -1,0 +1,746 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/errors/app_exception.dart';
+import '../../../core/theme/tema_kickly.dart';
+import '../../strutture/domain/campo.dart';
+import '../domain/gestione_partita_control.dart';
+import '../domain/partita.dart';
+import '../domain/prenotazione_control.dart';
+
+/// Boundary per l'inserimento dei dati di una nuova partita (UI_PAR_2).
+///
+/// Riceve i Campi già caricati e delega validazione, disponibilità e calcolo
+/// della quota a GestionePartitaControl, senza accedere ai Repository.
+class FormCreazionePartita extends StatefulWidget {
+  /// Crea il form con Control, Campi, Giocatore e l'eventuale Lega.
+  const FormCreazionePartita({
+    required this.gestionePartitaControl,
+    required this.campi,
+    required this.giocatoreId,
+    this.legaId,
+    this.nomeLega,
+    super.key,
+  });
+
+  /// Coordina validazione, verifica dello slot e calcolo del riepilogo.
+  final GestionePartitaControl gestionePartitaControl;
+
+  /// Campi caricati dal chiamante tramite il relativo strato Control.
+  final List<Campo> campi;
+
+  /// Id del Giocatore autenticato, passato dal router tramite il provider.
+  final String? giocatoreId;
+
+  /// Lega preselezionata dal contesto, nulla per una partita senza Lega.
+  final String? legaId;
+
+  /// Nome della Lega preselezionata, mostrato nel riepilogo successivo.
+  final String? nomeLega;
+
+  @override
+  /// Crea lo stato che conserva i dati inseriti durante richieste e retry.
+  State<FormCreazionePartita> createState() => _FormCreazionePartitaState();
+}
+
+/// Stato del form: input, validazione, verifica slot ed errori del Control.
+class _FormCreazionePartitaState extends State<FormCreazionePartita> {
+  static final List<String> _tipologie =
+      TipologiaPartita.valori
+          .map((String valore) => valore.replaceFirst('v', 'vs'))
+          .toList()
+        ..sort(
+          (String a, String b) =>
+              int.parse(a.substring(0, a.indexOf('vs')))
+                  .compareTo(int.parse(b.substring(0, b.indexOf('vs')))),
+        );
+
+  DateTime? _giorno;
+  TimeOfDay? _ora;
+  Campo? _campo;
+  String? _tipologia = '5vs5';
+  int _numPartecipantiRichiesti = 10;
+  String _privacy = PrivacyPartita.privata;
+  bool _caricamento = false;
+  String? _erroreDataOra;
+  String? _erroreCampo;
+  String? _erroreTipologia;
+  String? _errorePartecipanti;
+  String? _erroreGenerale;
+  SlotNonDisponibileException? _erroreSlot;
+
+  /// Combina giorno e orario solo quando entrambi sono stati scelti.
+  DateTime? get _dataOra {
+    final DateTime? giorno = _giorno;
+    final TimeOfDay? ora = _ora;
+    if (giorno == null || ora == null) return null;
+    return DateTime(
+      giorno.year,
+      giorno.month,
+      giorno.day,
+      ora.hour,
+      ora.minute,
+    );
+  }
+
+  /// Valida i dati tramite il Control e apre il riepilogo se lo slot è libero.
+  ///
+  /// Gli errori dei parametri vengono associati al relativo campo; gli errori
+  /// di disponibilità offrono orari alternativi. Gli errori applicativi
+  /// restano nel form, così il retry non perde gli input.
+  Future<void> _richiediRiepilogo() async {
+    setState(() {
+      _caricamento = true;
+      _erroreDataOra = null;
+      _erroreCampo = null;
+      _erroreTipologia = null;
+      _errorePartecipanti = null;
+      _erroreGenerale = null;
+      _erroreSlot = null;
+    });
+
+    try {
+      final riepilogo = await widget.gestionePartitaControl.richiediRiepilogo(
+        dataOra: _dataOra,
+        campoId: _campo?.id,
+        tipologia: _tipologia,
+        numPartecipantiRichiesti: _numPartecipantiRichiesti,
+        privacy: _privacy,
+        legaId: widget.legaId,
+      );
+      if (!mounted) return;
+
+      final String? giocatoreId = widget.giocatoreId;
+      if (giocatoreId == null) {
+        setState(() {
+          _caricamento = false;
+          _erroreGenerale = 'Sessione scaduta: accedi di nuovo.';
+        });
+        return;
+      }
+
+      await context.push<void>(
+        '/partite/nuova/riepilogo',
+        extra: <String, Object?>{
+          'gestionePartitaControl': widget.gestionePartitaControl,
+          'dataOra': _dataOra!,
+          'campo': _campo!,
+          'tipologia': _tipologia!,
+          'numPartecipantiRichiesti': _numPartecipantiRichiesti,
+          'privacy': _privacy,
+          'legaId': widget.legaId,
+          'nomeLega': widget.nomeLega,
+          'giocatoreId': giocatoreId,
+          'tariffaOraria': riepilogo.tariffaOraria,
+          'quotaIndividuale': riepilogo.quotaIndividuale,
+        },
+      );
+    } on ParametriPartitaNonValidiException catch (errore) {
+      _mostraErrore(() => _assegnaErroreCampo(errore.campo, errore.message));
+    } on SlotNonDisponibileException catch (errore) {
+      _mostraErrore(() => _erroreSlot = errore);
+    } on AppException catch (errore) {
+      _mostraErrore(() => _erroreGenerale = errore.message);
+    } finally {
+      if (mounted && _caricamento) {
+        setState(() => _caricamento = false);
+      }
+    }
+  }
+
+  /// Associa l'errore del Control al campo indicato dal contratto di dominio.
+  void _assegnaErroreCampo(String campo, String messaggio) {
+    switch (campo) {
+      case ParametriPartitaNonValidiException.campoDataOra:
+        _erroreDataOra = messaggio;
+      case ParametriPartitaNonValidiException.campoCampo:
+        _erroreCampo = messaggio;
+      case ParametriPartitaNonValidiException.campoTipologia:
+        _erroreTipologia = messaggio;
+      case ParametriPartitaNonValidiException.campoNumPartecipantiRichiesti:
+        _errorePartecipanti = messaggio;
+      default:
+        _erroreGenerale = messaggio;
+    }
+  }
+
+  /// Applica un errore solo se il form è ancora visibile.
+  void _mostraErrore(VoidCallback assegna) {
+    if (!mounted) return;
+    setState(() {
+      _caricamento = false;
+      assegna();
+    });
+  }
+
+  /// Mostra gli errori inline del singolo campo dopo la risposta del Control.
+  void _pulisciErroriCampo() {
+    _erroreDataOra = null;
+    _erroreCampo = null;
+    _erroreTipologia = null;
+    _errorePartecipanti = null;
+    _erroreSlot = null;
+    _erroreGenerale = null;
+  }
+
+  /// Apre il selettore del giorno mantenendo l'eventuale ora già scelta.
+  Future<void> _selezionaGiorno() async {
+    final DateTime adesso = DateTime.now();
+    final DateTime? scelto = await showDatePicker(
+      context: context,
+      initialDate: _giorno ?? adesso,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (!mounted || scelto == null) return;
+    setState(() {
+      _giorno = DateTime(scelto.year, scelto.month, scelto.day);
+      _pulisciErroriCampo();
+    });
+  }
+
+  /// Apre il selettore dell'ora mantenendo l'eventuale giorno già scelto.
+  Future<void> _selezionaOra() async {
+    final TimeOfDay? scelta = await showTimePicker(
+      context: context,
+      initialTime: _ora ?? const TimeOfDay(hour: 20, minute: 0),
+    );
+    if (!mounted || scelta == null) return;
+    setState(() {
+      _ora = scelta;
+      _pulisciErroriCampo();
+    });
+  }
+
+  /// Aggiorna il numero richiesto senza superare i limiti rappresentabili.
+  void _modificaNumero(int delta) {
+    setState(() {
+      _numPartecipantiRichiesti = (_numPartecipantiRichiesti + delta)
+          .clamp(0, GestionePartitaControl.numMassimoPartecipanti)
+          .toInt();
+      _pulisciErroriCampo();
+    });
+  }
+
+  /// Seleziona un orario alternativo e ripete la verifica dello slot.
+  Future<void> _usaAlternativa(DateTime slot) async {
+    setState(() {
+      _giorno = DateTime(slot.year, slot.month, slot.day);
+      _ora = TimeOfDay.fromDateTime(slot);
+      _erroreSlot = null;
+    });
+    await _richiediRiepilogo();
+  }
+
+  /// Chiude il form o torna alla dashboard se la schermata è la radice.
+  void _chiudi() {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/dashboard');
+    }
+  }
+
+  /// Restituisce la data breve in italiano usata dal mock-up.
+  String _formattaGiorno(DateTime giorno) {
+    const List<String> giorni = [
+      'Lun',
+      'Mar',
+      'Mer',
+      'Gio',
+      'Ven',
+      'Sab',
+      'Dom',
+    ];
+    const List<String> mesi = [
+      'gen',
+      'feb',
+      'mar',
+      'apr',
+      'mag',
+      'giu',
+      'lug',
+      'ago',
+      'set',
+      'ott',
+      'nov',
+      'dic',
+    ];
+    return '${giorni[giorno.weekday - 1]} ${giorno.day} '
+        '${mesi[giorno.month - 1]}';
+  }
+
+  /// Formatta gli importi in euro secondo la notazione italiana.
+  String _formattaEuro(double importo) {
+    return '€ ${importo.toStringAsFixed(2).replaceAll('.', ',')}';
+  }
+
+  /// Costruisce la schermata di creazione con il riepilogo della quota.
+  @override
+  Widget build(BuildContext context) {
+    final TextTheme testo = Theme.of(context).textTheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Chiudi',
+          onPressed: _chiudi,
+          icon: const Icon(Icons.close),
+        ),
+        title: const Text('Crea partita'),
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _etichetta('TIPOLOGIA MATCH', testo),
+                  _sceltaTipologia(),
+                  if (_erroreTipologia != null) _testoErrore(_erroreTipologia!),
+                  const SizedBox(height: 18),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _selettoreGiorno()),
+                      const SizedBox(width: 12),
+                      Expanded(child: _selettoreOra()),
+                    ],
+                  ),
+                  if (_erroreDataOra != null) _testoErrore(_erroreDataOra!),
+                  const SizedBox(height: 16),
+                  _etichetta('CENTRO SPORTIVO', testo),
+                  _selezioneCampo(),
+                  if (_erroreCampo != null) _testoErrore(_erroreCampo!),
+                  const SizedBox(height: 16),
+                  _etichetta('PARTECIPANTI RICHIESTI', testo),
+                  _selezionePartecipanti(),
+                  if (_errorePartecipanti != null)
+                    _testoErrore(_errorePartecipanti!),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Organizzatore più '
+                    '${_numPartecipantiRichiesti > 0 ? _numPartecipantiRichiesti - 1 : 0} '
+                    'convocati. La raccolta delle quote parte a partita piena.',
+                    style: testo.bodySmall?.copyWith(
+                      color: ColoriKickly.testoSecondario,
+                    ),
+                  ),
+                  const Divider(height: 32, color: ColoriKickly.bordo),
+                  _selezionePrivacy(testo),
+                  if (_erroreSlot != null) _messaggioSlot(),
+                  if (_erroreGenerale != null) _messaggioGenerale(),
+                  if (widget.campi.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: Text(
+                        'Nessun campo disponibile al momento.',
+                        style: const TextStyle(color: ColoriKickly.errore),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Tariffa del campo',
+                    style: TextStyle(color: ColoriKickly.testoSecondario),
+                  ),
+                  Text(
+                    _campo == null
+                        ? '—'
+                        : '${_formattaEuro(_campo!.tariffaOraria)} / ora',
+                    style: const TextStyle(
+                      color: ColoriKickly.testo,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'La quota individuale esatta sarà calcolata dal Control '
+                  'nel riepilogo.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: ColoriKickly.testoSecondario,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: _caricamento || widget.campi.isEmpty
+                    ? null
+                    : _richiediRiepilogo,
+                child: _caricamento
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.black,
+                        ),
+                      )
+                    : const Text('Crea partita'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Mostra un'etichetta maiuscola come negli altri form dell'app.
+  Widget _etichetta(String testo, TextTheme tema) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(testo, style: tema.labelMedium),
+    );
+  }
+
+  /// Mostra i formati ammessi dall'entity, nel formato leggibile del RAD.
+  Widget _sceltaTipologia() {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final String tipologia in _tipologie)
+          ChoiceChip(
+            label: Text(tipologia.replaceFirst('vs', ' vs ')),
+            selected: _tipologia == tipologia,
+            showCheckmark: false,
+            shape: const StadiumBorder(
+              side: BorderSide(color: ColoriKickly.bordo),
+            ),
+            backgroundColor: ColoriKickly.card,
+            selectedColor: ColoriKickly.accento,
+            labelStyle: TextStyle(
+              color: _tipologia == tipologia
+                  ? Colors.black
+                  : ColoriKickly.testo,
+              fontWeight: FontWeight.w700,
+            ),
+            onSelected: _caricamento
+                ? null
+                : (bool selezionata) {
+                    setState(() {
+                      _tipologia = selezionata ? tipologia : null;
+                      _pulisciErroriCampo();
+                    });
+                  },
+          ),
+      ],
+    );
+  }
+
+  /// Mostra i pulsanti separati per la scelta del giorno e dell'orario.
+  Widget _selettoreGiorno() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _etichetta('GIORNO', Theme.of(context).textTheme),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton(
+            onPressed: _caricamento ? null : _selezionaGiorno,
+            style: OutlinedButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+              foregroundColor: ColoriKickly.testo,
+              backgroundColor: ColoriKickly.campo,
+              side: const BorderSide(color: ColoriKickly.bordo),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: Text(
+              _giorno == null ? 'Seleziona data' : _formattaGiorno(_giorno!),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Mostra il pulsante di selezione dell'orario.
+  Widget _selettoreOra() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _etichetta('INIZIO', Theme.of(context).textTheme),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton(
+            onPressed: _caricamento ? null : _selezionaOra,
+            style: OutlinedButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+              foregroundColor: ColoriKickly.testo,
+              backgroundColor: ColoriKickly.campo,
+              side: const BorderSide(color: ColoriKickly.bordo),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: Text(
+              _ora?.format(context) ?? 'Seleziona ora',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Permette di scegliere uno dei Campi ricevuti dal chiamante.
+  Widget _selezioneCampo() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<Campo>(
+          initialValue: _campo,
+          isExpanded: true,
+          decoration: InputDecoration(
+            hintText: widget.campi.isEmpty
+                ? 'Nessun campo disponibile'
+                : 'Seleziona un campo',
+            errorText: _erroreCampo,
+          ),
+          items: [
+            for (final Campo campo in widget.campi)
+              DropdownMenuItem<Campo>(
+                value: campo,
+                child: Text(
+                  '${campo.nome} - ${campo.ubicazione}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: _caricamento || widget.campi.isEmpty
+              ? null
+              : (Campo? campo) {
+                  setState(() {
+                    _campo = campo;
+                    _pulisciErroriCampo();
+                  });
+                },
+        ),
+        if (_campo != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, top: 8),
+            child: Text(
+              '${_campo!.ubicazione} · tariffa '
+              '${_formattaEuro(_campo!.tariffaOraria)} per 60 minuti',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Mostra il contatore dei partecipanti richiesti, inclusivo dell'organizzatore.
+  Widget _selezionePartecipanti() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        _pulsanteNumero(
+          icona: Icons.remove,
+          etichetta: 'Riduci partecipanti',
+          abilitato: !_caricamento && _numPartecipantiRichiesti > 0,
+          onPressed: () => _modificaNumero(-1),
+        ),
+        Text(
+          '$_numPartecipantiRichiesti',
+          style: const TextStyle(
+            color: ColoriKickly.testo,
+            fontSize: 22,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        _pulsanteNumero(
+          icona: Icons.add,
+          etichetta: 'Aumenta partecipanti',
+          abilitato:
+              !_caricamento &&
+              _numPartecipantiRichiesti <
+                  GestionePartitaControl.numMassimoPartecipanti,
+          onPressed: () => _modificaNumero(1),
+        ),
+      ],
+    );
+  }
+
+  /// Costruisce uno dei pulsanti circolari del contatore.
+  Widget _pulsanteNumero({
+    required IconData icona,
+    required String etichetta,
+    required bool abilitato,
+    required VoidCallback onPressed,
+  }) {
+    return IconButton(
+      tooltip: etichetta,
+      onPressed: abilitato ? onPressed : null,
+      style: IconButton.styleFrom(
+        fixedSize: const Size(44, 44),
+        side: const BorderSide(color: ColoriKickly.bordo),
+        shape: const CircleBorder(),
+      ),
+      icon: Icon(icona, color: ColoriKickly.testo),
+    );
+  }
+
+  /// Imposta la privacy pubblica o privata tramite la checkbox del mock-up.
+  Widget _selezionePrivacy(TextTheme testo) {
+    final bool privata = _privacy == PrivacyPartita.privata;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Checkbox(
+          value: privata,
+          activeColor: ColoriKickly.accento,
+          checkColor: Colors.black,
+          onChanged: _caricamento
+              ? null
+              : (bool? selezionata) {
+                  setState(() {
+                    _privacy = selezionata == true
+                        ? PrivacyPartita.privata
+                        : PrivacyPartita.pubblica;
+                  });
+                },
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  privata ? 'Partita privata' : 'Partita pubblica',
+                  style: testo.titleSmall?.copyWith(
+                    color: ColoriKickly.testo,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  privata
+                      ? 'Accesso consentito solo su invito diretto. '
+                            'I posti liberi non compaiono nella bacheca pubblica.'
+                      : 'La partita sarà visibile nella bacheca pubblica.',
+                  style: testo.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Mostra il messaggio dello slot occupato e i suggerimenti selezionabili.
+  Widget _messaggioSlot() {
+    final SlotNonDisponibileException errore = _erroreSlot!;
+    return Container(
+      key: const Key('form_creazione_partita_slot_non_disponibile'),
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ColoriKickly.errore.withValues(alpha: 0.1),
+        border: Border.all(color: ColoriKickly.errore.withValues(alpha: 0.5)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            errore.message,
+            style: const TextStyle(
+              color: ColoriKickly.errore,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Scegli un altro orario oppure seleziona un altro campo.',
+            style: TextStyle(color: ColoriKickly.testoSecondario),
+          ),
+          if (errore.slotAlternativi.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final DateTime alternativa in errore.slotAlternativi)
+                  OutlinedButton(
+                    onPressed: _caricamento
+                        ? null
+                        : () => _usaAlternativa(alternativa),
+                    child: Text(
+                      TimeOfDay.fromDateTime(alternativa).format(context),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Mostra l'errore applicativo con un'azione per riprovare senza azzerare il form.
+  Widget _messaggioGenerale() {
+    return Container(
+      key: const Key('form_creazione_partita_errore'),
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ColoriKickly.errore.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _erroreGenerale!,
+              style: const TextStyle(color: ColoriKickly.errore),
+            ),
+          ),
+          TextButton(
+            onPressed: _caricamento ? null : _richiediRiepilogo,
+            child: const Text('Riprova'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Rende visibile un errore di validazione sotto il controllo corrispondente.
+  Widget _testoErrore(String messaggio) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, top: 6),
+      child: Text(
+        messaggio,
+        style: const TextStyle(color: ColoriKickly.errore, fontSize: 12),
+      ),
+    );
+  }
+}

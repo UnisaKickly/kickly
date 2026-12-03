@@ -12,11 +12,16 @@
 // - `crea_pagamento`: crea la Checkout Session della Quota (RF_PAG_1, UC_PAG_1)
 //   e registra la Transazione `pagamento` in_attesa. Il webhook che la completa
 //   e mette la Quota a `versata` e' KCK-231.
+// - `disponi_accredito`: invia al Gestore il netto della prenotazione (RF_PAG_2).
+// - `rimborsa_quote`: rimborsa le quote versate della partita Annullata
+//   (RF_PAG_3, KCK-323).
 
 import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
 import {
   collegaAccountGestore,
+  creaRimborsoStripe,
   creaSessioneCheckout,
+  disponiTransferAccredito,
   ErroreStripe,
   type Fetch,
   leggiSessioneCheckout,
@@ -58,6 +63,53 @@ export interface TransazionePagamento {
   riferimentoEsterno: string;
 }
 
+/** Dati della Transazione di pagamento trovata tramite la sessione Checkout. */
+export interface TransazioneWebhook {
+  id: string;
+  stato: string;
+  quotaId: string | null;
+}
+
+/** Dati autorevoli di prenotazione e Gestore necessari per l'accredito. */
+export interface DatiPrenotazioneAccredito {
+  id: string;
+  partitaId: string;
+  nettoGestore: unknown;
+  statoPartita: string;
+  organizzatoreId: string;
+  gestoreCampoId: string;
+  idAccountPagamenti: string | null;
+}
+
+/** Accredito gia' registrato per una prenotazione. */
+export interface TransazioneAccredito {
+  id: string;
+  stato: string;
+  riferimentoEsterno: string;
+}
+
+/** Partita letta per il rimborso delle quote (RF_PAG_3). */
+export interface DatiPartitaRimborso {
+  id: string;
+  stato: string;
+  organizzatoreId: string;
+  /** Prenotazione del campo della partita, se esiste (al piu' una). */
+  prenotazioneId: string | null;
+}
+
+/**
+ * Quota `versata` da rimborsare con il suo pagamento `completata`: l'id del
+ * pagamento diventa `transazione_originaria_id` del rimborso (D25) e il suo
+ * riferimento esterno e' l'id della Checkout Session.
+ */
+export interface QuotaVersataRimborso {
+  quotaId: string;
+  /** numeric di PostgreSQL: puo' arrivare come numero o come stringa. */
+  importo: unknown;
+  pagamentoId: string;
+  riferimentoEsterno: string;
+}
+
 /**
  * Tutto cio' che la funzione usa dall'esterno. Viene iniettato perche' i test
  * possano sostituire Stripe (`fetch`), il DB e l'autenticazione con dei finti.
@@ -81,6 +133,24 @@ export interface Dipendenze {
     transazioneId: string,
     dataEsito: Date,
   ) => Promise<void>;
+  leggiEventoWebhook: (eventId: string) => Promise<boolean>;
+  leggiTransazionePerRiferimento: (
+    riferimentoEsterno: string,
+  ) => Promise<TransazioneWebhook | null>;
+  leggiQuotaWebhook: (
+    quotaId: string,
+  ) => Promise<{ id: string; statoVersamento: string } | null>;
+  aggiornaTransazioneWebhook: (
+    transazioneId: string,
+    stato: "completata" | "fallita",
+    dataEsito: Date,
+  ) => Promise<boolean>;
+  aggiornaQuotaWebhook: (quotaId: string) => Promise<boolean>;
+  registraEventoWebhook: (dati: {
+    eventId: string;
+    tipo: string;
+    riferimentoEsterno: string | null;
+  }) => Promise<"registrato" | "conflitto">;
   leggiGestoreCampo: (
     accountId: string,
   ) => Promise<{ idAccountPagamenti: string | null } | null>;
@@ -88,7 +158,54 @@ export interface Dipendenze {
     accountId: string,
     idAccountPagamenti: string,
   ) => Promise<void>;
+  leggiPrenotazioneAccredito: (
+    prenotazioneId: string,
+  ) => Promise<DatiPrenotazioneAccredito | null>;
+  utentePartecipanteConfermato: (
+    partitaId: string,
+    accountId: string,
+  ) => Promise<boolean>;
+  tutteLeQuoteVersate: (partitaId: string) => Promise<boolean>;
+  leggiAccreditiPrenotazione: (
+    prenotazioneId: string,
+  ) => Promise<TransazioneAccredito[]>;
+  creaTransazioneAccredito: (dati: {
+    prenotazioneId: string;
+    gestoreCampoId: string;
+    importo: number;
+    riferimentoEsterno: string;
+    dataEsito: Date;
+  }) => Promise<"creata" | "conflitto">;
+  leggiPartitaRimborso: (
+    partitaId: string,
+  ) => Promise<DatiPartitaRimborso | null>;
+  /** Solo le quote `versata` della partita, ciascuna col pagamento completato. */
+  leggiQuoteVersatePartita: (
+    partitaId: string,
+  ) => Promise<QuotaVersataRimborso[]>;
+  /** Restituisce "conflitto" se il rimborso e' gia' registrato (23505). */
+  creaTransazioneRimborso: (dati: {
+    quotaId: string;
+    transazioneOriginariaId: string;
+    importo: number;
+    riferimentoEsterno: string;
+    dataEsito: Date;
+  }) => Promise<"creata" | "conflitto">;
+  /** Porta la Quota da `versata` a `rimborsata` (D25). */
+  aggiornaQuotaRimborsata: (quotaId: string) => Promise<void>;
 }
+
+/** Evento Stripe ricevuto dal webhook, dopo la verifica della firma. */
+interface EventoStripe {
+  id: string;
+  type: string;
+  data: {
+    object: Record<string, unknown>;
+  };
+}
+
+/** Intervallo massimo ammesso tra timestamp firmato e ricezione del webhook. */
+const TOLLERANZA_FIRMA_WEBHOOK_MS = 300_000;
 
 /**
  * Legge e valida la configurazione.
@@ -145,6 +262,20 @@ export async function gestisciRichiesta(
   req: Request,
   dipendenze: Dipendenze,
 ): Promise<Response> {
+  // Stripe invia il webhook senza JWT utente: lo si instrada dalla firma prima
+  // della configurazione e dell'autenticazione usate dalle azioni dell'app.
+  if (req.method === "POST" && req.headers.has("stripe-signature")) {
+    try {
+      return await gestisciWebhookStripe(req, dipendenze);
+    } catch (errore) {
+      console.error(
+        "pagamenti: errore interno webhook",
+        errore instanceof Error ? errore.name : "",
+      );
+      return rispondiErrore(500, "errore_interno", "errore interno", null);
+    }
+  }
+
   const configurazione = leggiConfigurazione(dipendenze.env);
   if (configurazione === null) {
     console.error("pagamenti: configurazione non valida");
@@ -228,6 +359,42 @@ export async function gestisciRichiesta(
           configurazione,
           dipendenze,
         );
+      case "disponi_accredito":
+        if (
+          typeof corpo.prenotazione_id !== "string" ||
+          !FORMATO_UUID.test(corpo.prenotazione_id)
+        ) {
+          return rispondiErrore(
+            400,
+            "richiesta_non_valida",
+            "prenotazione_id mancante",
+            origine,
+          );
+        }
+        return await disponiAccredito(
+          accountId,
+          corpo.prenotazione_id,
+          configurazione,
+          dipendenze,
+        );
+      case "rimborsa_quote":
+        if (
+          typeof corpo.partita_id !== "string" ||
+          !FORMATO_UUID.test(corpo.partita_id)
+        ) {
+          return rispondiErrore(
+            400,
+            "richiesta_non_valida",
+            "partita_id mancante",
+            origine,
+          );
+        }
+        return await rimborsaQuote(
+          accountId,
+          corpo.partita_id,
+          configurazione,
+          dipendenze,
+        );
       default:
         return rispondiErrore(
           400,
@@ -256,6 +423,328 @@ export async function gestisciRichiesta(
     );
     return rispondiErrore(500, "errore_interno", "errore interno", origine);
   }
+}
+
+/**
+ * Verifica e valida il webhook Stripe prima di qualunque accesso ai dati.
+ *
+ * Gli eventi non pertinenti vengono confermati senza scritture. Per gli eventi
+ * rilevanti controlla prima il registro persistente, applica solo le transizioni
+ * necessarie e registra l'evento dopo tutte le scritture riuscite.
+ */
+async function gestisciWebhookStripe(
+  req: Request,
+  dipendenze: Dipendenze,
+): Promise<Response> {
+  const segreto = dipendenze.env("STRIPE_WEBHOOK_SECRET");
+  if (!segreto) {
+    console.error("pagamenti: segreto webhook non configurato");
+    return rispondiErrore(
+      500,
+      "configurazione_non_valida",
+      "configurazione webhook non valida",
+      null,
+    );
+  }
+
+  let corpoGrezzo: string;
+  try {
+    corpoGrezzo = await req.text();
+  } catch {
+    return erroreWebhookNonValido();
+  }
+
+  const intestazioneFirma = req.headers.get("stripe-signature");
+  if (
+    intestazioneFirma === null ||
+    !await verificaFirmaWebhook(
+      intestazioneFirma,
+      corpoGrezzo,
+      segreto,
+      dipendenze.adesso(),
+    )
+  ) {
+    return erroreWebhookNonValido();
+  }
+
+  let json: unknown;
+  try {
+    json = JSON.parse(corpoGrezzo);
+  } catch {
+    return erroreWebhookNonValido();
+  }
+  if (!eEventoStripe(json)) return erroreWebhookNonValido();
+
+  const oggetto = json.data.object;
+  if (
+    tipoEventoPagamento(json.type) &&
+    (oggetto.object !== "checkout.session" ||
+      typeof oggetto.id !== "string" ||
+      oggetto.id.length === 0)
+  ) {
+    return erroreWebhookNonValido();
+  }
+
+  // Una Checkout completata ma non pagata puo' ricevere in seguito l'evento
+  // asincrono di successo: non registrarla come versata in questa fase.
+  if (
+    json.type === "checkout.session.completed" &&
+    oggetto.payment_status !== "paid"
+  ) {
+    return rispostaWebhookRicevuto();
+  }
+
+  if (!tipoEventoPagamento(json.type)) {
+    return rispostaWebhookRicevuto();
+  }
+
+  // Il registro persistente rende innocua la riconsegna dello stesso event.id.
+  if (await dipendenze.leggiEventoWebhook(json.id)) {
+    return rispostaWebhookRicevuto();
+  }
+
+  const riferimentoEsterno = oggetto.id as string;
+  const dataEsito = dipendenze.adesso();
+  const eventoRiuscito = json.type === "checkout.session.completed" ||
+    json.type === "checkout.session.async_payment_succeeded";
+
+  if (eventoRiuscito) {
+    const quotaId = leggiQuotaIdEvento(oggetto);
+    if (quotaId === null) {
+      return await registraEventoWebhookEConferma(
+        json,
+        riferimentoEsterno,
+        dipendenze,
+      );
+    }
+
+    const [transazione, quota] = await Promise.all([
+      dipendenze.leggiTransazionePerRiferimento(riferimentoEsterno),
+      dipendenze.leggiQuotaWebhook(quotaId),
+    ]);
+    if (transazione === null || quota === null) {
+      return await registraEventoWebhookEConferma(
+        json,
+        riferimentoEsterno,
+        dipendenze,
+      );
+    }
+    if (transazione.quotaId !== quota.id) {
+      throw new Error("transazione e quota del webhook non coerenti");
+    }
+
+    // Una coppia gia' allineata non richiede altre scritture, ma l'evento viene
+    // comunque registrato per impedire elaborazioni ripetute.
+    if (
+      transazione.stato === "completata" &&
+      quota.statoVersamento === "versata"
+    ) {
+      return await registraEventoWebhookEConferma(
+        json,
+        riferimentoEsterno,
+        dipendenze,
+      );
+    }
+
+    await dipendenze.aggiornaTransazioneWebhook(
+      transazione.id,
+      "completata",
+      dataEsito,
+    );
+    if (quota.statoVersamento !== "versata") {
+      // L'aggiornamento della Quota attiva il trigger DB D26: qui non si scrivono
+      // direttamente Partita o Prenotazione.
+      await dipendenze.aggiornaQuotaWebhook(quota.id);
+    }
+  } else {
+    const transazione = await dipendenze.leggiTransazionePerRiferimento(
+      riferimentoEsterno,
+    );
+    if (transazione === null) {
+      return await registraEventoWebhookEConferma(
+        json,
+        riferimentoEsterno,
+        dipendenze,
+      );
+    }
+
+    // Un esito fallito non deve mai retrocedere una Transazione gia' finalizzata.
+    if (transazione.stato === "in_attesa") {
+      await dipendenze.aggiornaTransazioneWebhook(
+        transazione.id,
+        "fallita",
+        dataEsito,
+      );
+    }
+  }
+
+  return await registraEventoWebhookEConferma(
+    json,
+    riferimentoEsterno,
+    dipendenze,
+  );
+}
+
+/**
+ * Registra un Checkout Session associato alla Quota indicata nei metadata.
+ *
+ * Un metadata mancante o non valido identifica una sessione orfana, che va
+ * comunque riconosciuta per evitare retry infiniti di Stripe.
+ */
+function leggiQuotaIdEvento(
+  oggetto: Record<string, unknown>,
+): string | null {
+  const metadata = oggetto.metadata;
+  if (
+    typeof metadata !== "object" || metadata === null ||
+    Array.isArray(metadata)
+  ) {
+    return null;
+  }
+  const quotaId = (metadata as Record<string, unknown>).quota_id;
+  return typeof quotaId === "string" && FORMATO_UUID.test(quotaId)
+    ? quotaId
+    : null;
+}
+
+/**
+ * Memorizza l'evento dopo le mutazioni riuscite; una chiave primaria in conflitto
+ * indica una consegna concorrente gia' accettata e si risponde comunque 200.
+ */
+async function registraEventoWebhookEConferma(
+  evento: EventoStripe,
+  riferimentoEsterno: string,
+  dipendenze: Dipendenze,
+): Promise<Response> {
+  await dipendenze.registraEventoWebhook({
+    eventId: evento.id,
+    tipo: evento.type,
+    riferimentoEsterno,
+  });
+  return rispostaWebhookRicevuto();
+}
+
+/** Risposta 200 con cui Stripe considera ricevuto l'evento. */
+function rispostaWebhookRicevuto(): Response {
+  return rispondi(200, { ricevuto: true }, null);
+}
+
+/**
+ * Controlla la firma HMAC-SHA256 sul body originale e limita il riuso della
+ * firma a cinque minuti, come protezione da replay di richieste vecchie.
+ */
+async function verificaFirmaWebhook(
+  intestazione: string,
+  corpoGrezzo: string,
+  segreto: string,
+  adesso: Date,
+): Promise<boolean> {
+  const firma = leggiIntestazioneFirma(intestazione);
+  if (firma === null) return false;
+
+  const timestampMs = firma.timestamp * 1000;
+  if (
+    !Number.isSafeInteger(timestampMs) ||
+    Math.abs(adesso.getTime() - timestampMs) > TOLLERANZA_FIRMA_WEBHOOK_MS
+  ) {
+    return false;
+  }
+
+  const chiave = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(segreto),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const messaggio = new TextEncoder().encode(
+    `${firma.timestamp}.${corpoGrezzo}`,
+  );
+  for (const firmaEsadecimale of firma.firme) {
+    const bytesFirma = decodificaFirmaEsadecimale(firmaEsadecimale);
+    if (
+      await crypto.subtle.verify("HMAC", chiave, bytesFirma, messaggio)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Estrae il timestamp e le firme v1 da Stripe-Signature, rifiutando header
+ * incompleti o con timestamp duplicato.
+ */
+function leggiIntestazioneFirma(
+  intestazione: string,
+): { timestamp: number; firme: string[] } | null {
+  let timestamp: number | null = null;
+  const firme: string[] = [];
+  for (const elemento of intestazione.split(",")) {
+    const separatore = elemento.indexOf("=");
+    if (separatore < 1) continue;
+    const nome = elemento.slice(0, separatore).trim();
+    const valore = elemento.slice(separatore + 1).trim();
+    if (nome === "t") {
+      if (timestamp !== null || !/^\d+$/.test(valore)) return null;
+      timestamp = Number(valore);
+    } else if (nome === "v1" && /^[0-9a-f]{64}$/i.test(valore)) {
+      firme.push(valore);
+    }
+  }
+  if (
+    timestamp === null || !Number.isSafeInteger(timestamp) || firme.length === 0
+  ) {
+    return null;
+  }
+  return { timestamp, firme };
+}
+
+/** Converte una firma esadecimale gia' validata in un ArrayBuffer per Web Crypto. */
+function decodificaFirmaEsadecimale(firma: string): ArrayBuffer {
+  const byte = new Uint8Array(firma.length / 2);
+  for (let i = 0; i < byte.length; i++) {
+    byte[i] = Number.parseInt(firma.slice(i * 2, i * 2 + 2), 16);
+  }
+  return byte.buffer;
+}
+
+/** Verifica la struttura minima dell'envelope Stripe prima di leggerne i campi. */
+function eEventoStripe(valore: unknown): valore is EventoStripe {
+  if (typeof valore !== "object" || valore === null || Array.isArray(valore)) {
+    return false;
+  }
+  const evento = valore as Record<string, unknown>;
+  if (
+    typeof evento.id !== "string" || evento.id.length === 0 ||
+    typeof evento.type !== "string" || evento.type.length === 0 ||
+    typeof evento.data !== "object" || evento.data === null ||
+    Array.isArray(evento.data)
+  ) {
+    return false;
+  }
+  const dati = evento.data as Record<string, unknown>;
+  return typeof dati.object === "object" &&
+    dati.object !== null &&
+    !Array.isArray(dati.object);
+}
+
+/** Indica gli eventi Checkout che il successivo step dovra' applicare. */
+function tipoEventoPagamento(tipo: string): boolean {
+  return tipo === "checkout.session.completed" ||
+    tipo === "checkout.session.async_payment_succeeded" ||
+    tipo === "checkout.session.expired" ||
+    tipo === "checkout.session.async_payment_failed";
+}
+
+/** Risposta 400 uniforme per firma mancante/errata o payload non valido. */
+function erroreWebhookNonValido(): Response {
+  return rispondiErrore(
+    400,
+    "richiesta_non_valida",
+    "webhook non valido",
+    null,
+  );
 }
 
 /**
@@ -501,6 +990,283 @@ async function creaPagamento(
 }
 
 /**
+ * Dispone e registra il transfer al Gestore del Campo per RF_PAG_2.
+ *
+ * Verifica sul server che la prenotazione esista, la partita sia Completa, tutte
+ * le quote siano versate e il Gestore abbia un account Stripe collegato. Il
+ * netto viene letto da `prenotazione.netto_gestore`, mai dal client. Una
+ * transazione gia' presente o un conflitto di inserimento impediscono un nuovo
+ * accredito; la chiave Stripe stabile per prenotazione copre richieste ripetute
+ * e concorrenti.
+ */
+async function disponiAccredito(
+  accountId: string,
+  prenotazioneIdRichiesta: string,
+  configurazione: Configurazione,
+  dipendenze: Dipendenze,
+): Promise<Response> {
+  const origine = configurazione.origineConsentita;
+  const prenotazione = await dipendenze.leggiPrenotazioneAccredito(
+    prenotazioneIdRichiesta,
+  );
+  if (prenotazione === null) {
+    return rispondiErrore(
+      404,
+      "prenotazione_non_trovata",
+      "prenotazione non trovata",
+      origine,
+    );
+  }
+
+  // Limita l'accredito agli attori legati alla partita: partecipante confermato,
+  // organizzatore o Gestore proprietario del campo; evita accessi indebiti e
+  // blocca la richiesta prima di controlli economici o chiamate a Stripe.
+  const attoreAutorizzato = accountId === prenotazione.organizzatoreId ||
+    accountId === prenotazione.gestoreCampoId ||
+    await dipendenze.utentePartecipanteConfermato(
+      prenotazione.partitaId,
+      accountId,
+    );
+  if (!attoreAutorizzato) {
+    return rispondiErrore(
+      403,
+      "attore_non_autorizzato",
+      "utente non autorizzato ad avviare l'accredito per la partita",
+      origine,
+    );
+  }
+
+  const accrediti = await dipendenze.leggiAccreditiPrenotazione(
+    prenotazione.id,
+  );
+  if (accrediti.some((transazione) => transazione.stato !== "fallita")) {
+    return rispondiErrore(
+      409,
+      "accredito_gia_disposto",
+      "accredito gia' disposto per la prenotazione",
+      origine,
+    );
+  }
+  if (prenotazione.statoPartita !== "Completa") {
+    return rispondiErrore(
+      409,
+      "partita_non_completa",
+      "la partita non e' nello stato Completa",
+      origine,
+    );
+  }
+  if (!await dipendenze.tutteLeQuoteVersate(prenotazione.partitaId)) {
+    return rispondiErrore(
+      409,
+      "quote_non_versate",
+      "non tutte le quote della partita sono state versate",
+      origine,
+    );
+  }
+  if (!prenotazione.idAccountPagamenti) {
+    return rispondiErrore(
+      409,
+      "gestore_non_collegato",
+      "account di pagamento del Gestore non collegato",
+      origine,
+    );
+  }
+
+  const netto = Number(prenotazione.nettoGestore);
+  if (!Number.isFinite(netto) || netto <= 0) {
+    throw new Error("netto_gestore non valido");
+  }
+  const importoCentesimi = Math.round(netto * 100);
+  const transfer = await disponiTransferAccredito(
+    dipendenze.fetch,
+    configurazione.chiaveSegretaStripe,
+    {
+      importoCentesimi,
+      idAccountPagamenti: prenotazione.idAccountPagamenti,
+      partitaId: prenotazione.partitaId,
+      chiaveIdempotenza: `accredito_${prenotazione.id}`,
+    },
+  );
+  const esito = await dipendenze.creaTransazioneAccredito({
+    prenotazioneId: prenotazione.id,
+    gestoreCampoId: prenotazione.gestoreCampoId,
+    importo: netto,
+    riferimentoEsterno: transfer.id,
+    dataEsito: dipendenze.adesso(),
+  });
+  if (esito === "conflitto") {
+    return rispondiErrore(
+      409,
+      "accredito_gia_disposto",
+      "accredito gia' disposto per la prenotazione",
+      origine,
+    );
+  }
+  return rispondi(200, { esito: "accredito_disposto" }, origine);
+}
+
+/**
+ * Azione `rimborsa_quote` (RF_PAG_3, UC_PAG_1 A3, D6, D25, KCK-323).
+ *
+ * Ordine delle chiamate (non c'e' sequence diagram):
+ * 1. leggiPartitaRimborso(): la partita deve esistere, il chiamante deve
+ *    esserne l'organizzatore e la partita deve essere Annullata;
+ * 2. leggiQuoteVersatePartita(): solo le quote `versata`; se non ce ne sono
+ *    non parte nessun rimborso (`nessuna_quota_versata`, TC_5.3_2);
+ * 3. leggiAccreditiPrenotazione(): se il netto e' gia' stato accreditato al
+ *    Gestore il rimborso non e' ammesso (caso non coperto dal RAD, lo decidono
+ *    i PM);
+ * 4. per ogni quota: payment_intent dalla Checkout Session del pagamento,
+ *    rimborso su Stripe con chiave `rimborso_<id del pagamento>`,
+ *    creaTransazioneRimborso() `completata` e aggiornaQuotaRimborsata().
+ *
+ * Se Stripe rifiuta un rimborso ci si ferma: le quote gia' rimborsate restano
+ * `rimborsata`, le altre restano `versata` e una nuova richiesta le riprova
+ * (TC_5.3_3). La chiave di idempotenza legata al pagamento originario evita un
+ * secondo rimborso della stessa quota se la richiesta si ripete (DG2).
+ */
+async function rimborsaQuote(
+  accountId: string,
+  partitaIdRichiesta: string,
+  configurazione: Configurazione,
+  dipendenze: Dipendenze,
+): Promise<Response> {
+  const origine = configurazione.origineConsentita;
+  const chiave = configurazione.chiaveSegretaStripe;
+
+  // 1. Partita, organizzatore, stato.
+  const partita = await dipendenze.leggiPartitaRimborso(partitaIdRichiesta);
+  if (partita === null) {
+    return rispondiErrore(
+      404,
+      "partita_non_trovata",
+      "partita non trovata",
+      origine,
+    );
+  }
+  if (partita.organizzatoreId !== accountId) {
+    return rispondiErrore(
+      403,
+      "attore_non_autorizzato",
+      "solo l'organizzatore puo' chiedere il rimborso delle quote",
+      origine,
+    );
+  }
+  if (partita.stato !== "Annullata") {
+    return rispondiErrore(
+      409,
+      "partita_non_annullata",
+      "la partita non e' nello stato Annullata",
+      origine,
+    );
+  }
+
+  // 2. Quote versate.
+  const quote = await dipendenze.leggiQuoteVersatePartita(partita.id);
+  if (quote.length === 0) {
+    return rispondiErrore(
+      409,
+      "nessuna_quota_versata",
+      "nessuna quota versata da rimborsare",
+      origine,
+    );
+  }
+
+  // 3. Accredito gia' disposto al Gestore: il denaro non e' piu' sulla
+  //    piattaforma e il RAD non dice come recuperarlo.
+  if (partita.prenotazioneId !== null) {
+    const accrediti = await dipendenze.leggiAccreditiPrenotazione(
+      partita.prenotazioneId,
+    );
+    if (accrediti.some((transazione) => transazione.stato !== "fallita")) {
+      return rispondiErrore(
+        409,
+        "rimborso_non_ammesso",
+        "accredito gia' disposto al Gestore del Campo",
+        origine,
+      );
+    }
+  }
+
+  // 4. Rimborso di ogni quota. Gli importi vengono solo dal DB.
+  let quoteRimborsate = 0;
+  let totaleCentesimi = 0;
+  for (const quota of quote) {
+    const importo = Number(quota.importo);
+    if (!Number.isFinite(importo)) {
+      throw new Error("importo della quota non valido");
+    }
+    const importoCentesimi = Math.round(importo * 100);
+
+    const sessione = await leggiSessioneCheckout(
+      dipendenze.fetch,
+      chiave,
+      quota.riferimentoEsterno,
+    );
+    if (sessione.paymentIntent === null) {
+      throw new Error("payment_intent mancante");
+    }
+
+    let rimborso;
+    try {
+      rimborso = await creaRimborsoStripe(dipendenze.fetch, chiave, {
+        paymentIntent: sessione.paymentIntent,
+        importoCentesimi,
+        chiaveIdempotenza: `rimborso_${quota.pagamentoId}`,
+      });
+    } catch (errore) {
+      // 400, 402 e 404: Stripe ha rifiutato il rimborso (TC_5.3_3), per esempio
+      // pagamento gia' rimborsato o importo non ammesso. Rete, 5xx, chiave non
+      // valida (401/403), conflitto di idempotenza (409) e limite di richieste
+      // (429) restano ErroreStripe e diventano servizio_pagamento_non_disponibile.
+      if (
+        errore instanceof ErroreStripe && errore.stato !== null &&
+        [400, 402, 404].includes(errore.stato)
+      ) {
+        return rispostaRimborsoRifiutato(origine);
+      }
+      throw errore;
+    }
+    if (rimborso.status === "failed" || rimborso.status === "canceled") {
+      return rispostaRimborsoRifiutato(origine);
+    }
+
+    // Un conflitto vuol dire che lo stesso rimborso (stesso id Stripe, grazie
+    // alla chiave di idempotenza) e' gia' registrato: si completa la quota.
+    await dipendenze.creaTransazioneRimborso({
+      quotaId: quota.quotaId,
+      transazioneOriginariaId: quota.pagamentoId,
+      importo,
+      riferimentoEsterno: rimborso.id,
+      dataEsito: dipendenze.adesso(),
+    });
+    await dipendenze.aggiornaQuotaRimborsata(quota.quotaId);
+    quoteRimborsate += 1;
+    totaleCentesimi += importoCentesimi;
+  }
+
+  return rispondi(
+    200,
+    {
+      esito: "rimborso_disposto",
+      quote_rimborsate: quoteRimborsate,
+      totale: totaleCentesimi / 100,
+    },
+    origine,
+  );
+}
+
+/** Stripe ha rifiutato il rimborso: le quote non rimborsate restano versate. */
+function rispostaRimborsoRifiutato(origine: string): Response {
+  return rispondiErrore(
+    502,
+    "rimborso_rifiutato",
+    "rimborso rifiutato dal servizio di pagamento",
+    origine,
+  );
+}
+
+/**
  * Legge la sessione di un pagamento in_attesa. Restituisce null se Stripe
  * risponde 404 con `error.code` = `resource_missing`: la sessione non esiste e
  * si tratta come scaduta (decisione dei PM su KCK-225). Ogni altro errore,
@@ -582,6 +1348,8 @@ type CodiceErrore =
   | "non_autenticato"
   | "non_gestore"
   | "quota_non_trovata"
+  | "prenotazione_non_trovata"
+  | "attore_non_autorizzato"
   | "non_iscritto"
   | "partita_non_completa"
   | "termine_scaduto"
@@ -589,6 +1357,14 @@ type CodiceErrore =
   | "quota_rimborsata"
   | "pagamento_in_verifica"
   | "pagamento_in_corso"
+  | "quote_non_versate"
+  | "gestore_non_collegato"
+  | "accredito_gia_disposto"
+  | "partita_non_trovata"
+  | "partita_non_annullata"
+  | "nessuna_quota_versata"
+  | "rimborso_rifiutato"
+  | "rimborso_non_ammesso"
   | "servizio_pagamento_non_disponibile"
   | "configurazione_non_valida"
   | "errore_interno";
@@ -705,6 +1481,88 @@ function creaDipendenzeSupabase(): Dipendenze {
       if (error) throw new Error(`segnaTransazioneFallita: ${error.code}`);
     },
 
+    async leggiEventoWebhook(eventId) {
+      const { data, error } = await db
+        .from("eventi_webhook_stripe")
+        .select("event_id")
+        .eq("event_id", eventId)
+        .maybeSingle();
+      if (error) throw new Error(`leggiEventoWebhook: ${error.code}`);
+      return data !== null;
+    },
+
+    async leggiTransazionePerRiferimento(riferimentoEsterno) {
+      const { data, error } = await db
+        .from("transazione")
+        .select("id, stato, quota_id")
+        .eq("riferimento_esterno", riferimentoEsterno)
+        .eq("tipo", "pagamento")
+        .maybeSingle();
+      if (error) {
+        throw new Error(`leggiTransazionePerRiferimento: ${error.code}`);
+      }
+      return data
+        ? {
+          id: data.id as string,
+          stato: data.stato as string,
+          quotaId: (data.quota_id as string | null) ?? null,
+        }
+        : null;
+    },
+
+    async leggiQuotaWebhook(quotaId) {
+      const { data, error } = await db
+        .from("quota")
+        .select("id, stato_versamento")
+        .eq("id", quotaId)
+        .maybeSingle();
+      if (error) throw new Error(`leggiQuotaWebhook: ${error.code}`);
+      return data
+        ? {
+          id: data.id as string,
+          statoVersamento: data.stato_versamento as string,
+        }
+        : null;
+    },
+
+    async aggiornaTransazioneWebhook(transazioneId, stato, dataEsito) {
+      const statiAggiornabili = stato === "completata"
+        ? ["in_attesa", "fallita"]
+        : ["in_attesa"];
+      const { data, error } = await db
+        .from("transazione")
+        .update({ stato, data_esito: dataEsito.toISOString() })
+        .eq("id", transazioneId)
+        .in("stato", statiAggiornabili)
+        .select("id")
+        .maybeSingle();
+      if (error) throw new Error(`aggiornaTransazioneWebhook: ${error.code}`);
+      return data !== null;
+    },
+
+    async aggiornaQuotaWebhook(quotaId) {
+      const { data, error } = await db
+        .from("quota")
+        .update({ stato_versamento: "versata" })
+        .eq("id", quotaId)
+        .neq("stato_versamento", "versata")
+        .select("id")
+        .maybeSingle();
+      if (error) throw new Error(`aggiornaQuotaWebhook: ${error.code}`);
+      return data !== null;
+    },
+
+    async registraEventoWebhook(dati) {
+      const { error } = await db.from("eventi_webhook_stripe").insert({
+        event_id: dati.eventId,
+        tipo: dati.tipo,
+        riferimento_esterno: dati.riferimentoEsterno,
+      });
+      if (error?.code === "23505") return "conflitto";
+      if (error) throw new Error(`registraEventoWebhook: ${error.code}`);
+      return "registrato";
+    },
+
     async leggiGestoreCampo(accountId) {
       const { data, error } = await db
         .from("gestore_campo")
@@ -726,6 +1584,198 @@ function creaDipendenzeSupabase(): Dipendenze {
         .update({ id_account_pagamenti: idAccountPagamenti })
         .eq("account_id", accountId);
       if (error) throw new Error(`salvaIdAccountPagamenti: ${error.code}`);
+    },
+
+    /**
+     * Legge prenotazione, partita e campo per usare i dati autorevoli
+     * necessari all'accredito e verificare chi è autorizzato.
+     */
+    async leggiPrenotazioneAccredito(prenotazioneId) {
+      const { data, error } = await db
+        .from("prenotazione")
+        .select(
+          "id, partita_id, netto_gestore, " +
+            "campo!inner(gestore_campo_id, gestore_campo!inner(id_account_pagamenti)), " +
+            "partita!inner(stato, giocatore_id)",
+        )
+        .eq("id", prenotazioneId)
+        .maybeSingle();
+      if (error) throw new Error(`leggiPrenotazioneAccredito: ${error.code}`);
+      if (!data) return null;
+      const riga = data as unknown as {
+        id: string;
+        partita_id: string;
+        netto_gestore: unknown;
+        campo: {
+          gestore_campo_id: string;
+          gestore_campo: { id_account_pagamenti: string | null };
+        };
+        partita: { stato: string; giocatore_id: string };
+      };
+      return {
+        id: riga.id,
+        partitaId: riga.partita_id,
+        nettoGestore: riga.netto_gestore,
+        statoPartita: riga.partita.stato,
+        organizzatoreId: riga.partita.giocatore_id,
+        gestoreCampoId: riga.campo.gestore_campo_id,
+        idAccountPagamenti: riga.campo.gestore_campo.id_account_pagamenti,
+      };
+    },
+
+    /**
+     * Verifica che l'utente abbia una partecipazione confermata alla partita,
+     * così solo un partecipante effettivo può richiedere l'accredito.
+     */
+    async utentePartecipanteConfermato(partitaId, accountId) {
+      const { data, error } = await db
+        .from("partecipazione")
+        .select("giocatore_id")
+        .eq("partita_id", partitaId)
+        .eq("giocatore_id", accountId)
+        .eq("risposta_stato", "confermata")
+        .maybeSingle();
+      if (error) {
+        throw new Error(`utentePartecipanteConfermato: ${error.code}`);
+      }
+      return data !== null;
+    },
+
+    /**
+     * Controlla che esistano quote e che siano tutte versate, evitando
+     * l'accredito prima del completamento dei pagamenti della partita.
+     */
+    async tutteLeQuoteVersate(partitaId) {
+      const { data, error } = await db
+        .from("quota")
+        .select("id, stato_versamento, partecipazione!inner(partita_id)")
+        .eq("partecipazione.partita_id", partitaId);
+      if (error) throw new Error(`tutteLeQuoteVersate: ${error.code}`);
+      return data.length > 0 &&
+        data.every((quota) => quota.stato_versamento === "versata");
+    },
+
+    /**
+     * Legge gli accrediti già registrati per la prenotazione per impedire
+     * che una nuova richiesta disponga un transfer duplicato.
+     */
+    async leggiAccreditiPrenotazione(prenotazioneId) {
+      const { data, error } = await db
+        .from("transazione")
+        .select("id, stato, riferimento_esterno")
+        .eq("prenotazione_id", prenotazioneId)
+        .eq("tipo", "accredito");
+      if (error) throw new Error(`leggiAccreditiPrenotazione: ${error.code}`);
+      return data.map((transazione) => ({
+        id: transazione.id as string,
+        stato: transazione.stato as string,
+        riferimentoEsterno: transazione.riferimento_esterno as string,
+      }));
+    },
+
+    /**
+     * Registra l'esito del transfer nel database e segnala i conflitti
+     * univoci per non registrare due volte lo stesso accredito.
+     */
+    async creaTransazioneAccredito(dati) {
+      const { error } = await db.from("transazione").insert({
+        prenotazione_id: dati.prenotazioneId,
+        gestore_campo_id: dati.gestoreCampoId,
+        tipo: "accredito",
+        importo: dati.importo,
+        stato: "completata",
+        riferimento_esterno: dati.riferimentoEsterno,
+        data_esito: dati.dataEsito.toISOString(),
+      });
+      if (error?.code === "23505") return "conflitto";
+      if (error) throw new Error(`creaTransazioneAccredito: ${error.code}`);
+      return "creata";
+    },
+
+    /**
+     * Legge stato e organizzatore della partita e la sua prenotazione, per
+     * autorizzare il rimborso e controllare gli accrediti gia' disposti.
+     */
+    async leggiPartitaRimborso(partitaId) {
+      const { data, error } = await db
+        .from("partita")
+        .select("id, stato, giocatore_id")
+        .eq("id", partitaId)
+        .maybeSingle();
+      if (error) throw new Error(`leggiPartitaRimborso: ${error.code}`);
+      if (!data) return null;
+      const prenotazione = await db
+        .from("prenotazione")
+        .select("id")
+        .eq("partita_id", partitaId)
+        .maybeSingle();
+      if (prenotazione.error) {
+        throw new Error(`leggiPartitaRimborso: ${prenotazione.error.code}`);
+      }
+      return {
+        id: data.id as string,
+        stato: data.stato as string,
+        organizzatoreId: data.giocatore_id as string,
+        prenotazioneId: (prenotazione.data?.id as string | undefined) ?? null,
+      };
+    },
+
+    /**
+     * Legge le quote `versata` della partita con il loro pagamento
+     * `completata`. Una quota versata senza pagamento completato e' un guasto
+     * dei dati: ci si ferma prima di chiamare Stripe.
+     */
+    async leggiQuoteVersatePartita(partitaId) {
+      const { data, error } = await db
+        .from("quota")
+        .select(
+          "id, importo, partecipazione!inner(partita_id), " +
+            "transazione(id, tipo, stato, riferimento_esterno)",
+        )
+        .eq("partecipazione.partita_id", partitaId)
+        .eq("stato_versamento", "versata");
+      if (error) throw new Error(`leggiQuoteVersatePartita: ${error.code}`);
+      // deno-lint-ignore no-explicit-any
+      return (data ?? []).map((riga: any) => {
+        // deno-lint-ignore no-explicit-any
+        const pagamento = (riga.transazione ?? []).find((t: any) =>
+          t.tipo === "pagamento" && t.stato === "completata"
+        );
+        if (!pagamento) {
+          throw new Error("leggiQuoteVersatePartita: pagamento mancante");
+        }
+        return {
+          quotaId: riga.id as string,
+          importo: riga.importo,
+          pagamentoId: pagamento.id as string,
+          riferimentoEsterno: pagamento.riferimento_esterno as string,
+        };
+      });
+    },
+
+    /** Registra il rimborso collegato al pagamento originario (D25). */
+    async creaTransazioneRimborso(dati) {
+      const { error } = await db.from("transazione").insert({
+        quota_id: dati.quotaId,
+        transazione_originaria_id: dati.transazioneOriginariaId,
+        tipo: "rimborso",
+        importo: dati.importo,
+        stato: "completata",
+        riferimento_esterno: dati.riferimentoEsterno,
+        data_esito: dati.dataEsito.toISOString(),
+      });
+      if (error?.code === "23505") return "conflitto";
+      if (error) throw new Error(`creaTransazioneRimborso: ${error.code}`);
+      return "creata";
+    },
+
+    async aggiornaQuotaRimborsata(quotaId) {
+      const { error } = await db
+        .from("quota")
+        .update({ stato_versamento: "rimborsata" })
+        .eq("id", quotaId)
+        .eq("stato_versamento", "versata");
+      if (error) throw new Error(`aggiornaQuotaRimborsata: ${error.code}`);
     },
   };
 }

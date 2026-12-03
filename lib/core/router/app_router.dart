@@ -6,16 +6,28 @@
 // usa una sessione finta. L'implementazione vera e' SessioneAutenticazione
 // (lib/core/provider/autenticazione_provider.dart), sopra AutenticazioneControl.
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app.dart';
+import '../../features/leghe/domain/gestione_lega_control.dart';
 import '../../features/leghe/domain/lega.dart';
+import '../../features/leghe/presentation/form_adesione_lega.dart';
 import '../../features/leghe/presentation/form_lega.dart';
 import '../../features/leghe/presentation/vista_leghe.dart';
+import '../../features/pagamenti/presentation/interfaccia_pagamento.dart';
+import '../../features/partite/domain/gestione_partita_control.dart';
+import '../../features/partite/presentation/dettaglio_partita.dart';
+import '../../features/partite/presentation/form_creazione_partita.dart';
+import '../../features/strutture/domain/campo.dart';
 import '../../features/utenza/domain/registrazione_control.dart';
 import '../../features/utenza/presentation/form_onboarding.dart';
 import '../../features/utenza/presentation/form_player_card.dart';
 import '../../features/utenza/presentation/impostazioni_account.dart';
+import '../../features/voto_notifiche/presentation/form_voto_mvp.dart';
+import '../provider/autenticazione_provider.dart';
+import '../provider/gestione_transazioni_provider.dart';
+import '../theme/tema_kickly.dart';
 
 /// Espone lo stato minimo di autenticazione richiesto dal router.
 ///
@@ -67,7 +79,14 @@ class AppRouter {
            final bool nellaZonaAutenticata =
                state.matchedLocation == '/dashboard' ||
                state.matchedLocation == '/impostazioni-account' ||
-               state.matchedLocation.startsWith('/leghe');
+               // Creazione e riepilogo partita richiedono un Giocatore
+               // autenticato.
+               state.matchedLocation.startsWith('/partite/') ||
+               state.matchedLocation.startsWith('/leghe') ||
+               state.matchedLocation.startsWith('/pagamento/') ||
+               // Link d'invito (KCK-312): per unirsi serve un Giocatore
+               // autenticato; senza sessione si torna all'inizio.
+               state.matchedLocation.startsWith('/lega/invito/');
            // Schermata iniziale e login non servono a chi e' gia' autenticato:
            // dopo il login (RF_ACC_3, UI_7 -> Dashboard) si va alla dashboard.
            // La registrazione e' esclusa perche' dopo di essa l'onboarding di
@@ -152,6 +171,84 @@ class AppRouter {
              builder: (BuildContext context, GoRouterState state) =>
                  const Dashboard(),
            ),
+           // Pagamento della quota (KCK-316, UC_PAG_1): il Control arriva dal
+           // provider, i metadati opzionali dalla schermata chiamante.
+           GoRoute(
+             path: '/pagamento/:quotaId/:partitaId',
+             builder: (BuildContext context, GoRouterState state) {
+               final Map<String, Object?>? dati = _datiPagamento(state.extra);
+               return InterfacciaPagamento(
+                 control: ProviderScope.containerOf(
+                   context,
+                   listen: false,
+                 ).read(gestioneTransazioniControlProvider),
+                 quotaId: state.pathParameters['quotaId']!,
+                 partitaId: state.pathParameters['partitaId']!,
+                 titoloPartita: dati?['titoloPartita'] as String?,
+                 nomeCampo: dati?['nomeCampo'] as String?,
+                 costoCampo: dati?['costoCampo'] as double?,
+                 numPartecipanti: dati?['numPartecipanti'] as int?,
+               );
+             },
+           ),
+           // Voto MVP di una partita conclusa (KCK-319, UC_MVP_1).
+           GoRoute(
+             path: '/partite/:id/voto-mvp',
+             builder: (BuildContext context, GoRouterState state) =>
+                 FormVotoMVP(partitaId: state.pathParameters['id']!),
+           ),
+           // Riepilogo UI_PAR_3: riceve in extra i valori e il risultato
+           // calcolato dal Control prima della conferma della partita.
+           GoRoute(
+             path: '/partite/nuova/riepilogo',
+             builder: (BuildContext context, GoRouterState state) {
+               final dati = _datiRiepilogoPartita(state.extra);
+               if (dati == null) {
+                 return _schermataErroreArgomenti(
+                   'I dati del riepilogo non sono disponibili. '
+                   'Torna al modulo e riprova.',
+                 );
+               }
+               return DettaglioPartita(
+                 gestionePartitaControl: dati.gestionePartitaControl,
+                 dataOra: dati.dataOra,
+                 campo: dati.campo,
+                 tipologia: dati.tipologia,
+                 numPartecipantiRichiesti: dati.numPartecipantiRichiesti,
+                 privacy: dati.privacy,
+                 giocatoreId: dati.giocatoreId,
+                 tariffaOraria: dati.tariffaOraria,
+                 quotaIndividuale: dati.quotaIndividuale,
+                 legaId: dati.legaId,
+                 nomeLega: dati.nomeLega,
+               );
+             },
+           ),
+           // Creazione UI_PAR_2: il chiamante passa in extra il Control, la
+           // lista dei Campi già caricata e l'eventuale Lega preselezionata.
+           GoRoute(
+             path: '/partite/nuova',
+             builder: (BuildContext context, GoRouterState state) {
+               final dati = _datiNuovaPartita(state.extra);
+               if (dati == null) {
+                 return _schermataErroreArgomenti(
+                   'Per creare una partita servono il Control e la lista '
+                   'dei campi. Torna indietro e riapri il modulo.',
+                 );
+               }
+               final String? giocatoreId = ProviderScope.containerOf(
+                 context,
+                 listen: false,
+               ).read(autenticazioneControlProvider).idAccountAutenticato;
+               return FormCreazionePartita(
+                 gestionePartitaControl: dati.gestionePartitaControl,
+                 campi: dati.campi,
+                 giocatoreId: giocatoreId,
+                 legaId: dati.legaId,
+                 nomeLega: dati.nomeLega,
+               );
+             },
+           ),
            // Sezione Leghe (KCK-249, NP_GIO_2): VistaLeghe -> FormLega ->
            // DashboardLega. `/leghe/nuova` sta prima di `/leghe/:id`, cosi'
            // "nuova" non e' letto come id di una lega.
@@ -164,6 +261,25 @@ class AppRouter {
              path: '/leghe/nuova',
              builder: (BuildContext context, GoRouterState state) =>
                  const FormLega(),
+           ),
+           // Adesione con codice (KCK-312, UI_LEG_4): come `/leghe/nuova`
+           // sta prima di `/leghe/:id`.
+           GoRoute(
+             path: '/leghe/unisciti',
+             builder: (BuildContext context, GoRouterState state) =>
+                 const FormAdesioneLega(),
+           ),
+           // Adesione dal link d'invito (KCK-312): il link condiviso da
+           // GestioneLegaControl e' `<indirizzoBaseInvito>#/lega/invito/
+           // <codice>`; si ricostruisce e si passa intero al Control, che lo
+           // valida (uniscitiConLink).
+           GoRoute(
+             path: '/lega/invito/:codice',
+             builder: (BuildContext context, GoRouterState state) =>
+                 FormAdesioneLega(
+                   linkInvito: '$indirizzoBaseInvito#${state.uri}',
+                   codiceDaLink: state.pathParameters['codice'],
+                 ),
            ),
            GoRoute(
              path: '/leghe/:id',
@@ -191,6 +307,109 @@ class AppRouter {
   /// Router GoRouter pronto per essere collegato a MaterialApp.router.
   final GoRouter router;
 
+  /// Legge dal payload di rotta i Control, i Campi e l'eventuale Lega.
+  static ({
+    GestionePartitaControl gestionePartitaControl,
+    List<Campo> campi,
+    String? legaId,
+    String? nomeLega,
+  })?
+  _datiNuovaPartita(Object? extra) {
+    if (extra is! Map) return null;
+    final Object? controllo = extra['gestionePartitaControl'];
+    final Object? campi = extra['campi'];
+    final Object? legaId = extra['legaId'];
+    final Object? nomeLega = extra['nomeLega'];
+    if (controllo is! GestionePartitaControl ||
+        campi is! List<Campo> ||
+        (legaId != null && legaId is! String) ||
+        (nomeLega != null && nomeLega is! String)) {
+      return null;
+    }
+    final String? legaIdValidata = legaId is String ? legaId : null;
+    final String? nomeLegaValidato = nomeLega is String ? nomeLega : null;
+    return (
+      gestionePartitaControl: controllo,
+      campi: campi,
+      legaId: legaIdValidata,
+      nomeLega: nomeLegaValidato,
+    );
+  }
+
+  /// Legge dal payload di rotta i dati e i costi approvati per il riepilogo.
+  static ({
+    GestionePartitaControl gestionePartitaControl,
+    DateTime dataOra,
+    Campo campo,
+    String tipologia,
+    int numPartecipantiRichiesti,
+    String privacy,
+    String giocatoreId,
+    double tariffaOraria,
+    double quotaIndividuale,
+    String? legaId,
+    String? nomeLega,
+  })?
+  _datiRiepilogoPartita(Object? extra) {
+    if (extra is! Map) return null;
+    final Object? controllo = extra['gestionePartitaControl'];
+    final Object? dataOra = extra['dataOra'];
+    final Object? campo = extra['campo'];
+    final Object? tipologia = extra['tipologia'];
+    final Object? numeroPartecipanti = extra['numPartecipantiRichiesti'];
+    final Object? privacy = extra['privacy'];
+    final Object? giocatoreId = extra['giocatoreId'];
+    final Object? tariffaOraria = extra['tariffaOraria'];
+    final Object? quotaIndividuale = extra['quotaIndividuale'];
+    final Object? legaId = extra['legaId'];
+    final Object? nomeLega = extra['nomeLega'];
+    if (controllo is! GestionePartitaControl ||
+        dataOra is! DateTime ||
+        campo is! Campo ||
+        tipologia is! String ||
+        numeroPartecipanti is! int ||
+        privacy is! String ||
+        giocatoreId is! String ||
+        tariffaOraria is! double ||
+        quotaIndividuale is! double ||
+        (legaId != null && legaId is! String) ||
+        (nomeLega != null && nomeLega is! String)) {
+      return null;
+    }
+    final String? legaIdValidata = legaId is String ? legaId : null;
+    final String? nomeLegaValidato = nomeLega is String ? nomeLega : null;
+    return (
+      gestionePartitaControl: controllo,
+      dataOra: dataOra,
+      campo: campo,
+      tipologia: tipologia,
+      numPartecipantiRichiesti: numeroPartecipanti,
+      privacy: privacy,
+      giocatoreId: giocatoreId,
+      tariffaOraria: tariffaOraria,
+      quotaIndividuale: quotaIndividuale,
+      legaId: legaIdValidata,
+      nomeLega: nomeLegaValidato,
+    );
+  }
+
+  /// Spiega perché una rotta del flusso non può essere aperta senza payload.
+  static Widget _schermataErroreArgomenti(String messaggio) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Creazione partita')),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            messaggio,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: ColoriKickly.testo),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Verifica il payload necessario a riprendere i passi di onboarding.
   static Map<String, Object?>? _datiFlusso(Object? extra) {
     if (extra is! Map) {
@@ -203,6 +422,22 @@ class AppRouter {
       if (extra['eta'] is int) 'eta': extra['eta'],
       if (extra['ruoloConfermato'] is bool)
         'ruoloConfermato': extra['ruoloConfermato'],
+    };
+  }
+
+  /// Accetta soltanto i metadati opzionali riconosciuti dalla schermata pagamenti.
+  static Map<String, Object?>? _datiPagamento(Object? extra) {
+    if (extra is! Map) {
+      return null;
+    }
+    return {
+      if (extra['titoloPartita'] is String)
+        'titoloPartita': extra['titoloPartita'],
+      if (extra['nomeCampo'] is String) 'nomeCampo': extra['nomeCampo'],
+      if (extra['costoCampo'] is num)
+        'costoCampo': (extra['costoCampo'] as num).toDouble(),
+      if (extra['numPartecipanti'] is int)
+        'numPartecipanti': extra['numPartecipanti'],
     };
   }
 

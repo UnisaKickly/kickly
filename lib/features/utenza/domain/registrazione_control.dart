@@ -4,6 +4,7 @@ import '../../../core/errors/app_exception.dart';
 import 'account.dart';
 import 'account_repository.dart';
 import 'giocatore.dart';
+import 'validatore_email.dart';
 import 'validatore_password.dart';
 
 /// Passo dell'onboarding Giocatore da mostrare al successivo accesso.
@@ -43,9 +44,16 @@ class RegistrazioneControl {
     required String? password,
     required int? eta,
   }) async {
-    final nomePulito = _campoObbligatorio(nome, 'nome');
-    final cognomePulito = _campoObbligatorio(cognome, 'cognome');
+    final nomePulito = _lunghezzaMassima(
+      _campoObbligatorio(nome, 'nome'),
+      'nome',
+    );
+    final cognomePulito = _lunghezzaMassima(
+      _campoObbligatorio(cognome, 'cognome'),
+      'cognome',
+    );
     final emailPulita = _campoObbligatorio(email, 'email');
+    validaEmail(emailPulita);
     final passwordPulita = _campoObbligatorio(
       password,
       'password',
@@ -195,6 +203,24 @@ class RegistrazioneControl {
       );
     }
     return valorePulito;
+  }
+
+  /// Lunghezza massima di nome e cognome (C12_TP §11.1, categorie LN e LC).
+  static const _lunghezzaMassimaNome = 30;
+
+  /// Controlla che nome o cognome non superino i 30 caratteri (KCK-327,
+  /// TC_1.2_1), cosi' l'errore arriva prima di creare l'account (E2).
+  String _lunghezzaMassima(String valore, String campo) {
+    if (valore.length > _lunghezzaMassimaNome) {
+      throw AppException(
+        message: campo == 'nome'
+            ? 'Il nome può avere al massimo $_lunghezzaMassimaNome caratteri'
+            : 'Il cognome può avere al massimo $_lunghezzaMassimaNome '
+                  'caratteri',
+        code: 'campo_troppo_lungo',
+      );
+    }
+    return valore;
   }
 
   /// Controlla che un dato obbligatorio della Player Card non sia vuoto.

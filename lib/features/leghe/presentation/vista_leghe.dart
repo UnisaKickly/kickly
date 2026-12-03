@@ -4,9 +4,9 @@
 //
 // Ordine delle chiamate: VistaLeghe -> GestioneLegaControl.visualizzaLeghe()
 // -> LegaRepository.findByGiocatore() / isAmministratore(). Chiama solo il
-// Control (DG9). "Unisciti" (FormAdesioneLega) e la ricerca delle leghe
-// pubbliche sono di KCK-199; membri, prossima gara e convocazioni di UI_LEG_1
-// sono dati di RF_LEG_4 e delle partite, non ancora disponibili.
+// Control (DG9). "Unisciti" apre FormAdesioneLega (KCK-312). La ricerca
+// delle leghe pubbliche, i membri, la prossima gara e le convocazioni di
+// UI_LEG_1 non sono ancora disponibili (RF_LEG_4 e partite).
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -88,6 +88,10 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
   /// Apre FormLega in creazione (UC_LEG_1 passo 1, "Crea Nuova Lega").
   void _apriCreazione() => context.push('/leghe/nuova');
 
+  /// Apre FormAdesioneLega per unirsi a una lega con un codice d'invito
+  /// (UC_LEG_1 passo 6).
+  void _apriAdesione() => context.push('/leghe/unisciti');
+
   /// Apre la dashboard della lega selezionata (DashboardLega, KCK-216).
   void _apriLega(Lega lega) => context.push('/leghe/${lega.id}', extra: lega);
 
@@ -116,11 +120,11 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        // FormAdesioneLega arriva con KCK-199: finche' non
-                        // c'e' il comando resta visibile ma disattivato.
+                        // Apre FormAdesioneLega (KCK-312, RNF_U_2: prima
+                        // delle 3 interazioni per unirsi a una lega).
                         child: OutlinedButton(
                           key: const Key('vista_leghe_unisciti'),
-                          onPressed: null,
+                          onPressed: _apriAdesione,
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size.fromHeight(52),
                             shape: const StadiumBorder(),

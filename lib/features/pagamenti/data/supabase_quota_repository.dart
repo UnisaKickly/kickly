@@ -64,6 +64,21 @@ class SupabaseQuotaRepository implements QuotaRepository {
   }
 
   @override
+  /// Cerca la quota del Giocatore per la partita con un join sulla
+  /// partecipazione (`!inner` scarta le quote di altre partecipazioni).
+  Future<Quota?> findByGiocatoreEPartita(String giocatoreId, String partitaId) {
+    return _execute(() async {
+      final row = await _client
+          .from('quota')
+          .select('*, partecipazione!inner(giocatore_id, partita_id)')
+          .eq('partecipazione.giocatore_id', giocatoreId)
+          .eq('partecipazione.partita_id', partitaId)
+          .maybeSingle();
+      return row == null ? null : Quota.fromJson(row);
+    });
+  }
+
+  @override
   /// Restituisce le quote da versare filtrando le partecipazioni della partita.
   Future<List<Quota>> findDaVersareByPartita(String partitaId) {
     return _execute(() async {
