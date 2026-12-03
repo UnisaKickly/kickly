@@ -10,10 +10,6 @@
 // ..> PartiteControl). Nei test si sostituisce con `overrideWithValue(...)`.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/pagamenti/data/supabase_gateway_pagamenti.dart';
-import '../../features/pagamenti/data/supabase_quota_repository.dart';
-import '../../features/pagamenti/data/supabase_transazione_repository.dart';
-import '../../features/pagamenti/domain/gestione_transazioni_control.dart';
 import '../../features/partite/data/supabase_partita_repository.dart';
 import '../../features/partite/data/supabase_prenotazione_repository.dart';
 import '../../features/partite/domain/gestione_partita_control.dart';
@@ -21,6 +17,7 @@ import '../../features/partite/domain/prenotazione_control.dart';
 import '../../features/strutture/data/supabase_campo_repository.dart';
 import '../../features/strutture/domain/gestione_campi_control.dart';
 import '../persistence/supabase_client_provider.dart';
+import 'gestione_transazioni_provider.dart';
 
 /// Control dei campi: elenco per la scelta del campo e dati di tariffa e
 /// disponibilita' (RF_PAR_1, decisione dei PM su KCK-340).
@@ -46,10 +43,8 @@ final Provider<GestionePartitaControl> gestionePartitaControlProvider =
         ),
         gestioneCampiControl: gestioneCampiControl,
         partitaRepository: SupabasePartitaRepository(client),
-        gestioneTransazioniControl: GestioneTransazioniControl(
-          transazioneRepository: SupabaseTransazioneRepository(client),
-          quotaRepository: SupabaseQuotaRepository(client),
-          gatewayPagamenti: SupabaseGatewayPagamenti(client),
+        gestioneTransazioniControl: ref.watch(
+          gestioneTransazioniControlProvider,
         ),
       );
     });
