@@ -16,6 +16,7 @@ import '../../features/leghe/presentation/form_adesione_lega.dart';
 import '../../features/leghe/presentation/form_lega.dart';
 import '../../features/leghe/presentation/vista_leghe.dart';
 import '../../features/partite/domain/gestione_partita_control.dart';
+import '../../features/partite/domain/gestione_partecipazione_control.dart';
 import '../../features/partite/presentation/dettaglio_partita.dart';
 import '../../features/partite/presentation/form_creazione_partita.dart';
 import '../../features/strutture/domain/campo.dart';
@@ -226,6 +227,37 @@ class AppRouter {
                );
              },
            ),
+           // Dettaglio RSVP UI_PAR_4: riceve dal chiamante il Control e i dati
+           // validati della partita, mantenendo l'RSVP fuori dal router.
+           GoRoute(
+             path: '/partite/:id',
+             builder: (BuildContext context, GoRouterState state) {
+               final dati = _datiDettaglioRsvp(state.extra);
+               final String? partitaId = state.pathParameters['id'];
+               if (dati == null ||
+                   partitaId == null ||
+                   partitaId.trim().isEmpty) {
+                 return _schermataErroreArgomenti(
+                   'I dati del dettaglio partita non sono disponibili. '
+                   'Torna alla partita e riprova.',
+                   titolo: 'Dettaglio partita',
+                 );
+               }
+               return DettaglioPartita.rsvp(
+                 gestionePartecipazioneControl:
+                     dati.gestionePartecipazioneControl,
+                 partitaId: partitaId,
+                 dataOra: dati.dataOra,
+                 campo: dati.campo,
+                 tipologia: dati.tipologia,
+                 numPartecipantiRichiesti: dati.numPartecipantiRichiesti,
+                 tariffaOraria: dati.tariffaOraria,
+                 quotaIndividuale: dati.quotaIndividuale,
+                 legaId: dati.legaId,
+                 nomeLega: dati.nomeLega,
+               );
+             },
+           ),
            // Sezione Leghe (KCK-249, NP_GIO_2): VistaLeghe -> FormLega ->
            // DashboardLega. `/leghe/nuova` sta prima di `/leghe/:id`, cosi'
            // "nuova" non e' letto come id di una lega.
@@ -370,10 +402,69 @@ class AppRouter {
     );
   }
 
+  /// Valida il payload necessario a mostrare il dettaglio e inviare l'RSVP.
+  static ({
+    GestionePartecipazioneControl gestionePartecipazioneControl,
+    DateTime dataOra,
+    Campo campo,
+    String tipologia,
+    int numPartecipantiRichiesti,
+    double tariffaOraria,
+    double quotaIndividuale,
+    String? legaId,
+    String? nomeLega,
+  })?
+  _datiDettaglioRsvp(Object? extra) {
+    if (extra is! Map) return null;
+    final Object? controllo = extra['gestionePartecipazioneControl'];
+    final Object? dataOra = extra['dataOra'];
+    final Object? campo = extra['campo'];
+    final Object? tipologia = extra['tipologia'];
+    final Object? numeroPartecipanti = extra['numPartecipantiRichiesti'];
+    final Object? tariffaOraria = extra['tariffaOraria'];
+    final Object? quotaIndividuale = extra['quotaIndividuale'];
+    final Object? legaId = extra['legaId'];
+    final Object? nomeLega = extra['nomeLega'];
+    if (controllo is! GestionePartecipazioneControl ||
+        dataOra is! DateTime ||
+        campo is! Campo ||
+        campo.id.trim().isEmpty ||
+        tipologia is! String ||
+        tipologia.trim().isEmpty ||
+        numeroPartecipanti is! int ||
+        numeroPartecipanti <= 0 ||
+        tariffaOraria is! double ||
+        !tariffaOraria.isFinite ||
+        tariffaOraria < 0 ||
+        quotaIndividuale is! double ||
+        !quotaIndividuale.isFinite ||
+        quotaIndividuale < 0 ||
+        (legaId != null && legaId is! String) ||
+        (nomeLega != null && nomeLega is! String)) {
+      return null;
+    }
+    final String? legaIdValidata = legaId is String ? legaId : null;
+    final String? nomeLegaValidato = nomeLega is String ? nomeLega : null;
+    return (
+      gestionePartecipazioneControl: controllo,
+      dataOra: dataOra,
+      campo: campo,
+      tipologia: tipologia,
+      numPartecipantiRichiesti: numeroPartecipanti,
+      tariffaOraria: tariffaOraria,
+      quotaIndividuale: quotaIndividuale,
+      legaId: legaIdValidata,
+      nomeLega: nomeLegaValidato,
+    );
+  }
+
   /// Spiega perché una rotta del flusso non può essere aperta senza payload.
-  static Widget _schermataErroreArgomenti(String messaggio) {
+  static Widget _schermataErroreArgomenti(
+    String messaggio, {
+    String titolo = 'Creazione partita',
+  }) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Creazione partita')),
+      appBar: AppBar(title: Text(titolo)),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
