@@ -17,7 +17,7 @@ import '../../features/leghe/presentation/form_lega.dart';
 import '../../features/leghe/presentation/vista_leghe.dart';
 import '../../features/pagamenti/presentation/interfaccia_pagamento.dart';
 import '../../features/partite/domain/gestione_partita_control.dart';
-import '../../features/partite/domain/gestione_partecipazione_control.dart';
+import '../../features/partite/domain/partita.dart';
 import '../../features/partite/presentation/dettaglio_partita.dart';
 import '../../features/partite/presentation/form_creazione_partita.dart';
 import '../../features/strutture/domain/campo.dart';
@@ -250,8 +250,8 @@ class AppRouter {
                );
              },
            ),
-           // Dettaglio RSVP UI_PAR_4: riceve dal chiamante il Control e i dati
-           // validati della partita, mantenendo l'RSVP fuori dal router.
+           // Dettaglio RSVP UI_PAR_4: riceve la partita e i metadati di
+           // visualizzazione; la schermata legge il Control dal provider.
            GoRoute(
              path: '/partite/:id',
              builder: (BuildContext context, GoRouterState state) {
@@ -259,7 +259,8 @@ class AppRouter {
                final String? partitaId = state.pathParameters['id'];
                if (dati == null ||
                    partitaId == null ||
-                   partitaId.trim().isEmpty) {
+                   partitaId.trim().isEmpty ||
+                   partitaId != dati.partita.id) {
                  return _schermataErroreArgomenti(
                    'I dati del dettaglio partita non sono disponibili. '
                    'Torna alla partita e riprova.',
@@ -267,16 +268,10 @@ class AppRouter {
                  );
                }
                return DettaglioPartita.rsvp(
-                 gestionePartecipazioneControl:
-                     dati.gestionePartecipazioneControl,
-                 partitaId: partitaId,
-                 dataOra: dati.dataOra,
+                 partita: dati.partita,
                  campo: dati.campo,
-                 tipologia: dati.tipologia,
-                 numPartecipantiRichiesti: dati.numPartecipantiRichiesti,
                  tariffaOraria: dati.tariffaOraria,
                  quotaIndividuale: dati.quotaIndividuale,
-                 legaId: dati.legaId,
                  nomeLega: dati.nomeLega,
                );
              },
@@ -425,58 +420,44 @@ class AppRouter {
     );
   }
 
-  /// Valida il payload necessario a mostrare il dettaglio e inviare l'RSVP.
+  /// Valida l'entity Partita e i metadati necessari al dettaglio RSVP.
   static ({
-    GestionePartecipazioneControl gestionePartecipazioneControl,
-    DateTime dataOra,
+    Partita partita,
     Campo campo,
-    String tipologia,
-    int numPartecipantiRichiesti,
     double tariffaOraria,
     double quotaIndividuale,
-    String? legaId,
     String? nomeLega,
   })?
   _datiDettaglioRsvp(Object? extra) {
     if (extra is! Map) return null;
-    final Object? controllo = extra['gestionePartecipazioneControl'];
-    final Object? dataOra = extra['dataOra'];
+    final Object? partita = extra['partita'];
     final Object? campo = extra['campo'];
-    final Object? tipologia = extra['tipologia'];
-    final Object? numeroPartecipanti = extra['numPartecipantiRichiesti'];
     final Object? tariffaOraria = extra['tariffaOraria'];
     final Object? quotaIndividuale = extra['quotaIndividuale'];
-    final Object? legaId = extra['legaId'];
     final Object? nomeLega = extra['nomeLega'];
-    if (controllo is! GestionePartecipazioneControl ||
-        dataOra is! DateTime ||
+    if (partita is! Partita ||
+        partita.id.trim().isEmpty ||
+        partita.giocatoreId.trim().isEmpty ||
+        partita.tipologia.trim().isEmpty ||
+        partita.numPartecipantiRichiesti <= 0 ||
+        !StatoPartita.valori.contains(partita.stato) ||
         campo is! Campo ||
         campo.id.trim().isEmpty ||
-        tipologia is! String ||
-        tipologia.trim().isEmpty ||
-        numeroPartecipanti is! int ||
-        numeroPartecipanti <= 0 ||
         tariffaOraria is! double ||
         !tariffaOraria.isFinite ||
         tariffaOraria < 0 ||
         quotaIndividuale is! double ||
         !quotaIndividuale.isFinite ||
         quotaIndividuale < 0 ||
-        (legaId != null && legaId is! String) ||
         (nomeLega != null && nomeLega is! String)) {
       return null;
     }
-    final String? legaIdValidata = legaId is String ? legaId : null;
     final String? nomeLegaValidato = nomeLega is String ? nomeLega : null;
     return (
-      gestionePartecipazioneControl: controllo,
-      dataOra: dataOra,
+      partita: partita,
       campo: campo,
-      tipologia: tipologia,
-      numPartecipantiRichiesti: numeroPartecipanti,
       tariffaOraria: tariffaOraria,
       quotaIndividuale: quotaIndividuale,
-      legaId: legaIdValidata,
       nomeLega: nomeLegaValidato,
     );
   }

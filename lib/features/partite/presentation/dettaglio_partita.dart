@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/app_exception.dart';
+import '../../../core/provider/gestione_lega_provider.dart';
+import '../../../core/provider/gestione_partecipazione_provider.dart';
+import '../../../core/provider/gestione_transazioni_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
+import '../../pagamenti/domain/quota.dart';
 import '../../strutture/domain/campo.dart';
 import '../domain/gestione_partita_control.dart';
 import '../domain/gestione_partecipazione_control.dart';
@@ -10,7 +15,7 @@ import '../domain/partita.dart';
 import '../domain/prenotazione_control.dart';
 
 /// Mostra il riepilogo di creazione o il dettaglio RSVP di una partita.
-class DettaglioPartita extends StatefulWidget {
+class DettaglioPartita extends ConsumerStatefulWidget {
   /// Crea il riepilogo con i dati trasferiti da FormCreazionePartita.
   const DettaglioPartita({
     required GestionePartitaControl gestionePartitaControl,
@@ -27,12 +32,11 @@ class DettaglioPartita extends StatefulWidget {
     Key? key,
   }) : this._(
          gestionePartitaControl: gestionePartitaControl,
-         gestionePartecipazioneControl: null,
-         partitaId: null,
-         dataOra: dataOra,
+         partita: null,
+         dataOraRiepilogo: dataOra,
          campo: campo,
-         tipologia: tipologia,
-         numPartecipantiRichiesti: numPartecipantiRichiesti,
+         tipologiaRiepilogo: tipologia,
+         numPartecipantiRiepilogo: numPartecipantiRichiesti,
          privacy: privacy,
          giocatoreId: giocatoreId,
          tariffaOraria: tariffaOraria,
@@ -43,32 +47,26 @@ class DettaglioPartita extends StatefulWidget {
          key: key,
        );
 
-  /// Crea il dettaglio RSVP con il Control che osserva e aggiorna la partita.
+  /// Crea il dettaglio RSVP usando l'entity e i metadati non inclusi in essa.
   const DettaglioPartita.rsvp({
-    required GestionePartecipazioneControl gestionePartecipazioneControl,
-    required String partitaId,
-    required DateTime dataOra,
+    required Partita partita,
     required Campo campo,
-    required String tipologia,
-    required int numPartecipantiRichiesti,
     required double tariffaOraria,
     required double quotaIndividuale,
-    String? legaId,
     String? nomeLega,
     Key? key,
   }) : this._(
          gestionePartitaControl: null,
-         gestionePartecipazioneControl: gestionePartecipazioneControl,
-         partitaId: partitaId,
-         dataOra: dataOra,
+         partita: partita,
+         dataOraRiepilogo: null,
          campo: campo,
-         tipologia: tipologia,
-         numPartecipantiRichiesti: numPartecipantiRichiesti,
+         tipologiaRiepilogo: null,
+         numPartecipantiRiepilogo: null,
          privacy: null,
          giocatoreId: null,
          tariffaOraria: tariffaOraria,
          quotaIndividuale: quotaIndividuale,
-         legaId: legaId,
+         legaId: null,
          nomeLega: nomeLega,
          modalitaRsvp: true,
          key: key,
@@ -77,12 +75,11 @@ class DettaglioPartita extends StatefulWidget {
   /// Inizializza i dati condivisi dalle due modalità della schermata.
   const DettaglioPartita._({
     required this._gestionePartitaControl,
-    required this._gestionePartecipazioneControl,
-    required this._partitaId,
-    required this.dataOra,
+    required this._partita,
+    required this._dataOraRiepilogo,
     required this.campo,
-    required this.tipologia,
-    required this.numPartecipantiRichiesti,
+    required this._tipologiaRiepilogo,
+    required this._numPartecipantiRiepilogo,
     required this._privacy,
     required this._giocatoreId,
     required this.tariffaOraria,
@@ -99,30 +96,33 @@ class DettaglioPartita extends StatefulWidget {
   /// Espone il Control di creazione alle operazioni del riepilogo.
   GestionePartitaControl? get gestionePartitaControl => _gestionePartitaControl;
 
-  /// Control che gestisce l'RSVP e osserva i posti senza esporre i repository.
-  final GestionePartecipazioneControl? _gestionePartecipazioneControl;
+  /// Entity completa, fonte dei dati e dello stato nella modalità RSVP.
+  final Partita? _partita;
 
-  /// Espone il Control RSVP alla modalità di dettaglio.
-  GestionePartecipazioneControl? get gestionePartecipazioneControl =>
-      _gestionePartecipazioneControl;
+  /// Restituisce la partita ricevuta dalla rotta RSVP.
+  Partita? get partita => _partita;
 
-  /// Identificativo usato dal Control per inviare e osservare l'RSVP.
-  final String? _partitaId;
+  /// Dati del riepilogo o dell'entity, secondo la modalità della schermata.
+  final DateTime? _dataOraRiepilogo;
 
-  /// Restituisce l'identificativo della partita, se la modalità è RSVP.
-  String? get partitaId => _partitaId;
-
-  /// Data e ora selezionate nel form.
-  final DateTime dataOra;
+  /// Restituisce la data e ora dalla Partita RSVP o dal riepilogo UI_PAR_3.
+  DateTime get dataOra => _partita?.dataOra ?? _dataOraRiepilogo!;
 
   /// Campo scelto per la partita.
   final Campo campo;
 
-  /// Tipologia nel formato leggibile del form, per esempio "5vs5".
-  final String tipologia;
+  /// Tipologia per il riepilogo o per l'entity RSVP.
+  final String? _tipologiaRiepilogo;
 
-  /// Numero di partecipanti richiesti, incluso l'organizzatore.
-  final int numPartecipantiRichiesti;
+  /// Restituisce la tipologia dalla Partita RSVP o dal riepilogo UI_PAR_3.
+  String get tipologia => _partita?.tipologia ?? _tipologiaRiepilogo!;
+
+  /// Numero richiesto di partecipanti per il riepilogo o l'entity RSVP.
+  final int? _numPartecipantiRiepilogo;
+
+  /// Restituisce il numero di partecipanti richiesto dalla fonte della modalità.
+  int get numPartecipantiRichiesti =>
+      _partita?.numPartecipantiRichiesti ?? _numPartecipantiRiepilogo!;
 
   /// Privacy selezionata, uno dei valori di [PrivacyPartita].
   final String? _privacy;
@@ -133,8 +133,8 @@ class DettaglioPartita extends StatefulWidget {
   /// Giocatore autenticato che organizza la partita.
   final String? _giocatoreId;
 
-  /// Restituisce il Giocatore che organizza la partita.
-  String? get giocatoreId => _giocatoreId;
+  /// Restituisce l'organizzatore dall'entity o dai dati di UI_PAR_3.
+  String? get giocatoreId => _partita?.giocatoreId ?? _giocatoreId;
 
   /// Tariffa oraria restituita da `richiediRiepilogo`.
   final double tariffaOraria;
@@ -142,7 +142,7 @@ class DettaglioPartita extends StatefulWidget {
   /// Quota individuale calcolata da `GestionePartitaControl`.
   final double quotaIndividuale;
 
-  /// Identificativo della Lega preselezionata, se presente.
+  /// Identificativo della Lega usato nel riepilogo di creazione, se presente.
   final String? legaId;
 
   /// Nome della Lega preselezionata, se presente.
@@ -152,29 +152,49 @@ class DettaglioPartita extends StatefulWidget {
 
   @override
   /// Crea lo stato per il riepilogo o per le azioni RSVP.
-  State<DettaglioPartita> createState() => _DettaglioPartitaState();
+  ConsumerState<DettaglioPartita> createState() => _DettaglioPartitaState();
 }
 
 /// Gestisce caricamento, aggiornamenti realtime ed errori della schermata.
-class _DettaglioPartitaState extends State<DettaglioPartita> {
+class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
   bool _caricamento = false;
   String? _errore;
   Partita? _partitaCreata;
   late Stream<int>? _streamPostiDisponibili;
+  late Future<bool>? _partecipazioneConfermata;
+  late Future<Quota?>? _quotaGiocatore;
   bool _invioRsvpInCorso = false;
   bool? _confermaInCorso;
   String? _erroreRsvp;
   String? _esitoRsvp;
 
   @override
-  /// Avvia l'ascolto dei posti tramite il Control solo nella modalità RSVP.
+  /// Avvia le letture RSVP e le azioni disponibili solo nella modalità dettaglio.
   void initState() {
     super.initState();
-    _streamPostiDisponibili = widget._modalitaRsvp
-        ? widget.gestionePartecipazioneControl!.osservaPostiDisponibili(
-            widget.partitaId!,
-          )
-        : null;
+    if (!widget._modalitaRsvp) {
+      _streamPostiDisponibili = null;
+      _partecipazioneConfermata = null;
+      _quotaGiocatore = null;
+      return;
+    }
+
+    final partita = widget.partita!;
+    final control = ref.read(gestionePartecipazioneControlProvider);
+    final String? idGiocatore = ref.read(idGiocatoreAutenticatoProvider)();
+    _streamPostiDisponibili = control.osservaPostiDisponibili(partita.id);
+    _partecipazioneConfermata =
+        partita.stato == StatoPartita.conclusa && idGiocatore != null
+        ? control.haPartecipazioneConfermata(partita.id, idGiocatore)
+        : Future<bool>.value(false);
+    _quotaGiocatore = idGiocatore == null
+        ? Future<Quota?>.value(null)
+        : ref
+              .read(gestioneTransazioniControlProvider)
+              .leggiQuotaGiocatore(
+                partitaId: partita.id,
+                idGiocatore: idGiocatore,
+              );
   }
 
   /// Finalizza la Partita tramite il Control e impedisce invii duplicati.
@@ -232,8 +252,8 @@ class _DettaglioPartitaState extends State<DettaglioPartita> {
     });
 
     try {
-      final control = widget.gestionePartecipazioneControl!;
-      final partitaId = widget.partitaId!;
+      final control = ref.read(gestionePartecipazioneControlProvider);
+      final partitaId = widget.partita!.id;
       if (conferma) {
         await control.confermaPresenza(partitaId);
       } else {
@@ -272,10 +292,11 @@ class _DettaglioPartitaState extends State<DettaglioPartita> {
 
   /// Ricrea lo stream dal Control dopo un errore temporaneo di lettura.
   void _riprovaLetturaPosti() {
+    final control = ref.read(gestionePartecipazioneControlProvider);
+    final partita = widget.partita!;
     setState(() {
       _erroreRsvp = null;
-      _streamPostiDisponibili = widget.gestionePartecipazioneControl!
-          .osservaPostiDisponibili(widget.partitaId!);
+      _streamPostiDisponibili = control.osservaPostiDisponibili(partita.id);
       _numeroRetryStream++;
     });
   }
@@ -552,7 +573,7 @@ class _DettaglioPartitaState extends State<DettaglioPartita> {
                       final Object errore = snapshot.error!;
                       final String messaggio = errore is AppException
                           ? errore.message
-                          : errore.toString();
+                          : AppException.unexpected().message;
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -624,6 +645,8 @@ class _DettaglioPartitaState extends State<DettaglioPartita> {
                 ),
               ),
             ),
+            _buildPulsanteVotaMvp(context),
+            _buildPulsantePagaQuota(context),
             if (_erroreRsvp != null) _messaggioErroreRsvp(_erroreRsvp!),
             if (_esitoRsvp != null) _messaggioConfermaRsvp(_esitoRsvp!),
           ],
@@ -669,6 +692,88 @@ class _DettaglioPartitaState extends State<DettaglioPartita> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// Mostra l'azione MVP solo a un partecipante confermato di una partita conclusa.
+  Widget _buildPulsanteVotaMvp(BuildContext context) {
+    if (widget.partita?.stato != StatoPartita.conclusa) {
+      return const SizedBox.shrink();
+    }
+
+    return FutureBuilder<bool>(
+      future: _partecipazioneConfermata,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return _messaggioErroreAzione(snapshot.error!);
+        }
+        if (snapshot.data != true) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: OutlinedButton.icon(
+            onPressed: () =>
+                context.push('/partite/${widget.partita!.id}/voto-mvp'),
+            icon: const Icon(Icons.star_outline),
+            label: const Text("Vota l'MVP"),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Mostra il pagamento solo se la quota del Giocatore è ancora da versare.
+  Widget _buildPulsantePagaQuota(BuildContext context) {
+    if (_quotaGiocatore == null) {
+      return const SizedBox.shrink();
+    }
+
+    return FutureBuilder<Quota?>(
+      future: _quotaGiocatore,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return _messaggioErroreAzione(snapshot.error!);
+        }
+        final quota = snapshot.data;
+        if (quota == null ||
+            quota.statoVersamento != StatoVersamento.daVersare) {
+          return const SizedBox.shrink();
+        }
+
+        final partita = widget.partita!;
+        return Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: FilledButton.icon(
+            onPressed: () => context.push(
+              '/pagamento/${quota.id}/${partita.id}',
+              extra: {
+                'titoloPartita':
+                    'Calcetto ${_formattaTipologia(partita.tipologia)}',
+                'nomeCampo': widget.campo.nome,
+                'costoCampo': widget.tariffaOraria,
+                'numPartecipanti': partita.numPartecipantiRichiesti,
+              },
+            ),
+            icon: const Icon(Icons.payment),
+            label: const Text('Paga la quota'),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Converte un errore delle letture delle azioni in un messaggio applicativo.
+  Widget _messaggioErroreAzione(Object errore) {
+    final messaggio = errore is AppException
+        ? errore.message
+        : AppException.unexpected().message;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Text(
+        messaggio,
+        style: const TextStyle(color: ColoriKickly.errore),
       ),
     );
   }
