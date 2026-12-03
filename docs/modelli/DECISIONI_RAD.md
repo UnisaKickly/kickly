@@ -32,7 +32,8 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
 
 * **Problema:** Il RAD prevede la Boundary Dashboard (tabella degli oggetti 3.4.4.1.1: "permette l'accesso alle proprie partite e alle partite pubbliche disponibili") ma non indica quale Control le fornisce l'elenco.
 * **Decisione:** Lo fornisce GestionePartitaControl con metodi di sola consultazione (le mie partite; partite pubbliche con posti liberi), usando PartitaRepository e PartecipazioneRepository. Le statistiche della Player Card vengono dal Control di RF_POS_2. Nessuna classe nuova; RAD invariato.
-* **Ticket coinvolti:** KCK-264, KCK-235, KCK-203, KCK-209
+  * **Metodi (KCK-367):** `visualizzaMiePartite(idGiocatore)` (organizzate e con presenza confermata, tutti gli stati) e `visualizzaPartitePubbliche()` (pubbliche, Aperta, non ancora iniziate). Per aprire DettaglioPartita da un elenco serve anche `visualizzaDettaglioPartita(partitaId)`, che rilegge la partita e legge Prenotazione (`PrenotazioneRepository.findByPartita`) e Campo (`GestioneCampiControl.visualizzaCampi`, dipendenza ammessa Partite -> Strutture di C16): restituisce partita, campo, tariffa oraria concordata e quota individuale assegnate dal database (D26). Nessuna classe e nessun metodo di repository nuovi; RAD invariato.
+* **Ticket coinvolti:** KCK-264, KCK-235, KCK-203, KCK-209, KCK-367
 
 ---
 

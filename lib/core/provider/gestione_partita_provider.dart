@@ -10,6 +10,7 @@
 // ..> PartiteControl). Nei test si sostituisce con `overrideWithValue(...)`.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/partite/data/supabase_partecipazione_repository.dart';
 import '../../features/partite/data/supabase_partita_repository.dart';
 import '../../features/partite/data/supabase_prenotazione_repository.dart';
 import '../../features/partite/domain/gestione_partita_control.dart';
@@ -31,7 +32,7 @@ final Provider<GestioneCampiControl> gestioneCampiControlProvider =
     });
 
 /// Control di creazione, annullamento e consultazione delle partite
-/// (RF_PAR_1, RF_PAR_3, RF_LEG_4).
+/// (RF_PAR_1, RF_PAR_3, RF_LEG_4, D4).
 final Provider<GestionePartitaControl> gestionePartitaControlProvider =
     Provider<GestionePartitaControl>((Ref ref) {
       final client = ref.watch(supabaseClientProvider);
@@ -46,5 +47,8 @@ final Provider<GestionePartitaControl> gestionePartitaControlProvider =
         gestioneTransazioniControl: ref.watch(
           gestioneTransazioniControlProvider,
         ),
+        // Letture della dashboard partite (D4, KCK-367).
+        partecipazioneRepository: SupabasePartecipazioneRepository(client),
+        prenotazioneRepository: SupabasePrenotazioneRepository(client),
       );
     });
