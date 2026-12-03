@@ -1,6 +1,9 @@
 // Test di unita' di GestioneTransazioniControl per RF_PAG_2 (TC_5.2_1..4).
+// Contiene anche RF_PAG_1 (TC_5.1_1..7) e RF_PAG_3 rimborso (TC_5.3_2..4,
+// KCK-323; TC_5.3_1 e' in gestione_partita_control_test.dart).
 //
-// Un test per ogni test case della TCS sez. 1.5.2 (docs/test/C12_TCS.md): i
+// Un test per ogni test case della TCS sez. 1.5.1, 1.5.2 e 1.5.3
+// (docs/test/C12_TCS.md): i
 // Repository e il gateway sono mock mocktail, senza accesso reale a DB o Stripe.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -349,6 +352,96 @@ void main() {
       verify(() => gatewayMock.richiediPagamento(quotaId)).called(1);
       verifyNever(() => quoteMock.registraVersamento(any()));
       verifyNever(() => quoteMock.updateStatoVersamento(any(), any()));
+    });
+  });
+
+  // RF_PAG_3 Rimborso quote (KCK-323): un test per TC_5.3_2..4 (C12_TP.md
+  // sez. 11.5.3, C12_TCS.md sez. 1.5.3). Il gateway mock risponde come la
+  // Edge Function `pagamenti` (azione rimborsa_quote): il Control non scrive
+  // su quote o transazioni, traduce soltanto l'esito del server.
+  group('rimborsaQuote con dipendenze mockate', () {
+    // Partita "Calcetto 5 vs 5 - Centro Sportivo Arechi, Campo 2", annullata
+    // per scadenza del termine di pagamento (28/10/2026, 20:00).
+    const partitaAnnullataId = 'partita-arechi-campo-2';
+
+    late _MockQuotaRepository quoteMock;
+    late _MockTransazioneRepository transazioniMock;
+    late _MockGatewayPagamenti gatewayMock;
+    late GestioneTransazioniControl controlMock;
+
+    setUp(() {
+      quoteMock = _MockQuotaRepository();
+      transazioniMock = _MockTransazioneRepository();
+      gatewayMock = _MockGatewayPagamenti();
+      controlMock = GestioneTransazioniControl(
+        transazioneRepository: transazioniMock,
+        quotaRepository: quoteMock,
+        gatewayPagamenti: gatewayMock,
+      );
+    });
+
+    /// Nessuna scrittura del client su quote o transazioni (D26).
+    void nessunaScritturaSulleQuote() {
+      verifyNever(() => quoteMock.updateStatoVersamento(any(), any()));
+      verifyNever(() => quoteMock.registraVersamento(any()));
+    }
+
+    // TC_5.3_2 (CAP2, PQV1). Preparazione: partita Completa annullata per
+    // scadenza del termine, 0 quote versate su 10; il server risponde
+    // nessuna_quota_versata.
+    // Esito atteso (TCS TC_5.3_2): nessuna quota versata da rimborsare; la
+    // partita passa ad "Annullata" e nessun rimborso viene avviato.
+    test('tc_5_3_2_nessuna_quota_versata_nessun_rimborso', () async {
+      when(() => gatewayMock.disponiRimborso(partitaAnnullataId)).thenThrow(
+        AppException(
+          message: 'La richiesta di rimborso non e\' stata completata.',
+          code: 'nessuna_quota_versata',
+        ),
+      );
+
+      await expectLater(
+        controlMock.rimborsaQuote(partitaAnnullataId),
+        throwsA(isA<NessunaQuotaVersataException>()),
+      );
+      nessunaScritturaSulleQuote();
+    });
+
+    // TC_5.3_3 (CAP2, PQV2, ERM1). Preparazione: partita Completa annullata
+    // per scadenza, 9 quote versate da 6,00 euro (totale 54,00 euro); il
+    // fornitore esterno rifiuta il rimborso (rimborso_rifiutato).
+    // Esito atteso (TCS TC_5.3_3): errore del fornitore esterno; le quote
+    // versate non risultano rimborsate.
+    test('tc_5_3_3_rimborso_rifiutato_quote_non_rimborsate', () async {
+      when(() => gatewayMock.disponiRimborso(partitaAnnullataId)).thenThrow(
+        AppException(
+          message: 'La richiesta di rimborso non e\' stata completata.',
+          code: 'rimborso_rifiutato',
+        ),
+      );
+
+      await expectLater(
+        controlMock.rimborsaQuote(partitaAnnullataId),
+        throwsA(isA<RimborsoNonRiuscitoException>()),
+      );
+      nessunaScritturaSulleQuote();
+    });
+
+    // TC_5.3_4 (CAP2, PQV2, ERM2). Preparazione: partita Completa annullata
+    // per scadenza, 9 quote versate da 6,00 euro; il fornitore conferma il
+    // rimborso di tutte le quote.
+    // Esito atteso (TCS TC_5.3_4): la partita risulta "Annullata" e le 9
+    // quote versate (totale 54,00 euro) vengono rimborsate ai Giocatori.
+    test('tc_5_3_4_rimborso_di_tutte_le_quote_versate', () async {
+      when(() => gatewayMock.disponiRimborso(partitaAnnullataId)).thenAnswer(
+        (_) async => const EsitoRimborso(quoteRimborsate: 9, totale: 54.0),
+      );
+
+      final esito = await controlMock.rimborsaQuote(partitaAnnullataId);
+
+      expect(esito.quoteRimborsate, 9);
+      expect(esito.totale, 54.0);
+      verify(() => gatewayMock.disponiRimborso(partitaAnnullataId)).called(1);
+      nessunaScritturaSulleQuote();
     });
   });
 }
