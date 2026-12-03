@@ -11,6 +11,13 @@ abstract interface class CampoRepository {
   /// Restituisce i campi gestiti da un determinato GestoreCampo.
   Future<List<Campo>> findByGestoreCampo(String gestoreCampoId);
 
+  /// Restituisce tutti i campi, ordinati per nome.
+  ///
+  /// Serve a chi crea una partita (UC_PAR_1 passo 2) per scegliere il campo:
+  /// la lettura e' consentita a ogni utente autenticato (policy
+  /// `campo_select_authenticated`).
+  Future<List<Campo>> findAll();
+
   /// Crea un campo: l'identificativo viene assegnato dal database.
   Future<Campo> createCampo(Campo campo);
 
