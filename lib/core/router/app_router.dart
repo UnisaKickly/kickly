@@ -14,6 +14,8 @@ import '../../features/leghe/domain/lega.dart';
 import '../../features/leghe/presentation/form_adesione_lega.dart';
 import '../../features/leghe/presentation/form_lega.dart';
 import '../../features/leghe/presentation/vista_leghe.dart';
+import '../../features/pagamenti/domain/gestione_transazioni_control.dart';
+import '../../features/pagamenti/presentation/interfaccia_pagamento.dart';
 import '../../features/utenza/domain/registrazione_control.dart';
 import '../../features/utenza/presentation/form_onboarding.dart';
 import '../../features/utenza/presentation/form_player_card.dart';
@@ -57,6 +59,7 @@ class AppRouter {
   /// la rotta corrente (login -> dashboard, logout -> schermata iniziale).
   AppRouter({
     required SessioneProvider sessioneProvider,
+    GestioneTransazioniControl? gestioneTransazioniControl,
     RegistrazioneControl? registrazioneControl,
   }) : router = GoRouter(
          initialLocation: '/',
@@ -70,6 +73,7 @@ class AppRouter {
                state.matchedLocation == '/dashboard' ||
                state.matchedLocation == '/impostazioni-account' ||
                state.matchedLocation.startsWith('/leghe') ||
+               state.matchedLocation.startsWith('/pagamento/') ||
                // Link d'invito (KCK-312): per unirsi serve un Giocatore
                // autenticato; senza sessione si torna all'inizio.
                state.matchedLocation.startsWith('/lega/invito/');
@@ -157,6 +161,22 @@ class AppRouter {
              builder: (BuildContext context, GoRouterState state) =>
                  const Dashboard(),
            ),
+           if (gestioneTransazioniControl != null)
+             GoRoute(
+               path: '/pagamento/:quotaId/:partitaId',
+               builder: (BuildContext context, GoRouterState state) {
+                 final Map<String, Object?>? dati = _datiPagamento(state.extra);
+                 return InterfacciaPagamento(
+                   control: gestioneTransazioniControl,
+                   quotaId: state.pathParameters['quotaId']!,
+                   partitaId: state.pathParameters['partitaId']!,
+                   titoloPartita: dati?['titoloPartita'] as String?,
+                   nomeCampo: dati?['nomeCampo'] as String?,
+                   costoCampo: dati?['costoCampo'] as double?,
+                   numPartecipanti: dati?['numPartecipanti'] as int?,
+                 );
+               },
+             ),
            // Sezione Leghe (KCK-249, NP_GIO_2): VistaLeghe -> FormLega ->
            // DashboardLega. `/leghe/nuova` sta prima di `/leghe/:id`, cosi'
            // "nuova" non e' letto come id di una lega.
@@ -227,6 +247,22 @@ class AppRouter {
       if (extra['eta'] is int) 'eta': extra['eta'],
       if (extra['ruoloConfermato'] is bool)
         'ruoloConfermato': extra['ruoloConfermato'],
+    };
+  }
+
+  /// Accetta soltanto i metadati opzionali riconosciuti dalla schermata pagamenti.
+  static Map<String, Object?>? _datiPagamento(Object? extra) {
+    if (extra is! Map) {
+      return null;
+    }
+    return {
+      if (extra['titoloPartita'] is String)
+        'titoloPartita': extra['titoloPartita'],
+      if (extra['nomeCampo'] is String) 'nomeCampo': extra['nomeCampo'],
+      if (extra['costoCampo'] is num)
+        'costoCampo': (extra['costoCampo'] as num).toDouble(),
+      if (extra['numPartecipanti'] is int)
+        'numPartecipanti': extra['numPartecipanti'],
     };
   }
 
