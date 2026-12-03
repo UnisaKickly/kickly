@@ -23,17 +23,29 @@
 // non ammette la dipendenza Partite -> Voto e Notifiche e le notifiche le
 // crea il server (decisione su KCK-321, RF_NOT_1).
 //
+// Consultazione della dashboard partite (D4, KCK-367; non c'e' un sequence
+// diagram): Dashboard -> visualizzaMiePartite / visualizzaPartitePubbliche ->
+// PartitaRepository (+ PartecipazioneRepository) -> elenchi alla GUI.
+// Dettaglio di una partita scelta dalla dashboard: Dashboard ->
+// visualizzaDettaglioPartita -> PartitaRepository.findById ->
+// PrenotazioneRepository.findByPartita -> GestioneCampiControl
+// .visualizzaCampi -> partita, campo e importi alla GUI.
+//
 // Consultazione delle partite di una lega (RF_LEG_4, decisione dei PM su KCK-340; non c'e' un
 // sequence diagram): DashboardLega -> GestioneLegaControl
 // .visualizzaDashboardLega -> visualizzaPartiteLega ->
 // PartitaRepository.findByLega -> prossime e storico alla GUI.
 import '../../../core/errors/app_exception.dart';
 import '../../pagamenti/domain/gestione_transazioni_control.dart';
+import '../../strutture/domain/campo.dart';
 import '../../strutture/domain/gestione_campi_control.dart';
 import 'partita.dart';
+import 'partecipazione.dart';
+import 'partecipazione_repository.dart';
 import 'partita_repository.dart';
 import 'prenotazione.dart';
 import 'prenotazione_control.dart';
+import 'prenotazione_repository.dart';
 
 /// Parametri della partita mancanti o non validi (DECISIONI_RAD D7).
 ///
@@ -100,14 +112,31 @@ class TempoLimiteAnnullamentoScadutoException extends AppException {
       );
 }
 
-/// Coordina creazione, riepilogo e annullamento della partita (RF_PAR_1,
-/// UC_PAR_1, RF_PAR_3).
+/// Partita, prenotazione o campo di una partita non piu' leggibili (per
+/// esempio partita eliminata dopo che la dashboard l'ha elencata): la GUI non
+/// puo' aprire il dettaglio e deve avvisare l'utente.
+class DettaglioPartitaNonDisponibileException extends AppException {
+  /// Crea l'errore con il messaggio per l'utente.
+  DettaglioPartitaNonDisponibileException()
+    : super(
+        message: "La partita non e' piu' disponibile. Aggiorna l'elenco.",
+        code: 'dettaglio_partita_non_disponibile',
+      );
+}
+
+/// Coordina creazione, riepilogo, annullamento e consultazione delle partite
+/// (RF_PAR_1, UC_PAR_1, RF_PAR_3, D4).
 ///
 /// L'id dell'Organizzatore lo passa la GUI, come in GestioneLegaControl: il
 /// Control delle partite non dipende da Gestione Utenza.
 class GestionePartitaControl {
   /// Crea il Control con PrenotazioneControl, GestioneCampiControl,
   /// PartitaRepository e GestioneTransazioniControl.
+  ///
+  /// [partecipazioneRepository] e [prenotazioneRepository] servono solo alle
+  /// letture della dashboard (D4, KCK-367) e sono facoltativi per non
+  /// cambiare i chiamanti che non le usano: chiamare quelle letture senza il
+  /// repository relativo lancia uno [StateError].
   ///
   /// [orologio] restituisce l'ora attuale; nei test si sostituisce per
   /// avere date prevedibili.
@@ -116,6 +145,8 @@ class GestionePartitaControl {
     required this.gestioneCampiControl,
     required this.partitaRepository,
     required this.gestioneTransazioniControl,
+    this.partecipazioneRepository,
+    this.prenotazioneRepository,
     DateTime Function()? orologio,
   }) : _orologio = orologio ?? DateTime.now;
 
@@ -133,6 +164,12 @@ class GestionePartitaControl {
 
   /// Rimborsa le quote versate di una partita annullata (RF_PAG_3, D6).
   final GestioneTransazioniControl gestioneTransazioniControl;
+
+  /// Presenze del Giocatore, per "le mie partite" della dashboard (D4).
+  final PartecipazioneRepository? partecipazioneRepository;
+
+  /// Prenotazione di una partita, per il suo dettaglio dalla dashboard.
+  final PrenotazioneRepository? prenotazioneRepository;
 
   /// Tempo limite per annullare: fino a 24 ore prima dell'inizio (D5). A 24
   /// ore esatte non si annulla piu', come nel trigger del database
@@ -283,6 +320,114 @@ class GestionePartitaControl {
     if (mancano <= limiteAnnullamento) {
       throw TempoLimiteAnnullamentoScadutoException();
     }
+  }
+
+  /// Elenca le partite del Giocatore [idGiocatore] per "Le mie partite"
+  /// della dashboard (D4, UI_6 e UI_PAR_1): quelle che ha organizzato e
+  /// quelle in cui ha la presenza confermata.
+  ///
+  /// Unisce `PartitaRepository.findByGiocatore` e le partite delle sue
+  /// partecipazioni confermate (lette una a una con `findById`), senza
+  /// doppioni e in tutti gli stati, ordinate per [Partita.dataOra] crescente.
+  /// La divisione tra "In programma" e "Disputate" la fa la schermata. Gli
+  /// errori di rete arrivano come AppException del repository.
+  Future<List<Partita>> visualizzaMiePartite(String idGiocatore) async {
+    final PartecipazioneRepository? presenze = partecipazioneRepository;
+    if (presenze == null) {
+      throw StateError(
+        'visualizzaMiePartite richiede il PartecipazioneRepository.',
+      );
+    }
+    final Map<String, Partita> perId = {
+      for (final Partita p in await partitaRepository.findByGiocatore(
+        idGiocatore,
+      ))
+        p.id: p,
+    };
+    final List<Partecipazione> partecipazioni = await presenze.findByGiocatore(
+      idGiocatore,
+    );
+    for (final Partecipazione partecipazione in partecipazioni) {
+      if (partecipazione.rispostaStato != RispostaStato.confermata ||
+          perId.containsKey(partecipazione.partitaId)) {
+        continue;
+      }
+      final Partita? partita = await partitaRepository.findById(
+        partecipazione.partitaId,
+      );
+      if (partita != null) perId[partita.id] = partita;
+    }
+    return perId.values.toList()
+      ..sort((Partita a, Partita b) => a.dataOra.compareTo(b.dataOra));
+  }
+
+  /// Elenca le partite pubbliche con posti liberi per "Partite aperte
+  /// vicino a te" della dashboard (D4, UI_6).
+  ///
+  /// `PartitaRepository.findPubbliche` esclude gia' le partite di lega; qui
+  /// restano solo le Aperta (una partita Completa non ha posti liberi) non
+  /// ancora iniziate secondo l'orologio del Control, ordinate per
+  /// [Partita.dataOra] crescente. Gli errori di rete arrivano come
+  /// AppException del repository.
+  Future<List<Partita>> visualizzaPartitePubbliche() async {
+    final DateTime adesso = _orologio();
+    final List<Partita> partite = await partitaRepository.findPubbliche();
+    return partite
+        .where(
+          (Partita p) =>
+              p.stato == StatoPartita.aperta && p.dataOra.isAfter(adesso),
+        )
+        .toList()
+      ..sort((Partita a, Partita b) => a.dataOra.compareTo(b.dataOra));
+  }
+
+  /// Rilegge la partita [partitaId] con il suo campo e gli importi, per
+  /// aprire DettaglioPartita da una partita elencata dalla dashboard.
+  ///
+  /// Rilegge la partita (la dashboard puo' mostrare uno stato vecchio, per
+  /// esempio dopo un annullamento), poi la Prenotazione e il Campo. Gli
+  /// importi sono quelli assegnati dal database alla prenotazione (D26):
+  /// [quotaIndividuale] e la tariffa oraria concordata, cioe' il costo
+  /// concordato diviso la durata dello slot. Lancia
+  /// [DettaglioPartitaNonDisponibileException] se partita, prenotazione o
+  /// campo non esistono piu'; gli errori di rete arrivano come AppException
+  /// del repository.
+  Future<
+    ({
+      Partita partita,
+      Campo campo,
+      double tariffaOraria,
+      double quotaIndividuale,
+    })
+  >
+  visualizzaDettaglioPartita(String partitaId) async {
+    final PrenotazioneRepository? prenotazioni = prenotazioneRepository;
+    if (prenotazioni == null) {
+      throw StateError(
+        'visualizzaDettaglioPartita richiede il PrenotazioneRepository.',
+      );
+    }
+    final Partita? partita = await partitaRepository.findById(partitaId);
+    final Prenotazione? prenotazione = partita == null
+        ? null
+        : await prenotazioni.findByPartita(partitaId);
+    if (partita == null || prenotazione == null) {
+      throw DettaglioPartitaNonDisponibileException();
+    }
+    final List<Campo> campi = await gestioneCampiControl.visualizzaCampi();
+    final Campo? campo = campi
+        .where((Campo c) => c.id == prenotazione.campoId)
+        .firstOrNull;
+    if (campo == null) {
+      throw DettaglioPartitaNonDisponibileException();
+    }
+    return (
+      partita: partita,
+      campo: campo,
+      tariffaOraria:
+          prenotazione.costoConcordato / PrenotazioneControl.durataSlot.inHours,
+      quotaIndividuale: prenotazione.quotaIndividuale,
+    );
   }
 
   /// Quota individuale: tariffa oraria x durata dello slot, divisa per i
