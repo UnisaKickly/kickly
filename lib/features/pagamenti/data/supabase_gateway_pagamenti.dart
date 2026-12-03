@@ -80,6 +80,49 @@ class SupabaseGatewayPagamenti implements GatewayPagamenti {
     }
   }
 
+  @override
+  /// Chiede alla Edge Function `pagamenti` di rimborsare le quote versate
+  /// della partita annullata e traduce gli errori stabili della funzione,
+  /// con lo stesso schema di [richiediPagamento].
+  Future<EsitoRimborso> disponiRimborso(String partitaId) async {
+    try {
+      final response = await _client.functions.invoke(
+        'pagamenti',
+        body: {'azione': 'rimborsa_quote', 'partita_id': partitaId},
+      );
+      final data = response.data;
+      if (data is Map &&
+          data['esito'] == 'rimborso_disposto' &&
+          data['quote_rimborsate'] is num &&
+          data['totale'] is num) {
+        return EsitoRimborso(
+          quoteRimborsate: (data['quote_rimborsate'] as num).toInt(),
+          totale: (data['totale'] as num).toDouble(),
+        );
+      }
+      throw AppException.unexpected(originalError: data);
+    } on FunctionException catch (error, stackTrace) {
+      final codice = _codiceErroreFunzione(error);
+      if (codice != null) {
+        throw AppException(
+          message: 'La richiesta di rimborso non e\' stata completata.',
+          code: codice,
+          originalError: error,
+          stackTrace: stackTrace,
+        );
+      }
+      if (error.status == 401) {
+        throw AppException.permission(
+          originalError: error,
+          stackTrace: stackTrace,
+        );
+      }
+      throw translateSupabaseError(error, stackTrace: stackTrace);
+    } catch (error, stackTrace) {
+      throw translateSupabaseError(error, stackTrace: stackTrace);
+    }
+  }
+
   /// Estrae il codice applicativo stabile dal payload d'errore della funzione.
   String? _codiceErroreFunzione(FunctionException error) {
     final details = error.details;

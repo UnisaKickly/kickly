@@ -252,6 +252,12 @@ function creaAmbiente(opzioni: {
     tutteLeQuoteVersate: () => Promise.resolve(false),
     leggiAccreditiPrenotazione: () => Promise.resolve([]),
     creaTransazioneAccredito: () => Promise.resolve("creata" as const),
+    // rimborsa_quote (RF_PAG_3, KCK-323): i test sono i TC_5.3 del Test Plan,
+    // non test Deno; qui basta che l'oggetto rispetti l'interfaccia Dipendenze.
+    leggiPartitaRimborso: () => Promise.resolve(null),
+    leggiQuoteVersatePartita: () => Promise.resolve([]),
+    creaTransazioneRimborso: () => Promise.resolve("creata" as const),
+    aggiornaQuotaRimborsata: () => Promise.resolve(),
   };
   return ambiente;
 }

@@ -33,6 +33,21 @@ class EsitoRichiestaPagamento {
   final String? checkoutUrl;
 }
 
+/// Esito del rimborso delle quote versate di una partita annullata
+/// (RF_PAG_3): quante quote il server ha rimborsato e per quale importo
+/// totale. Serve all'oracolo di TC_5.3_4 e alla GUI che mostra lo stato del
+/// rimborso (KCK-324).
+class EsitoRimborso {
+  /// Crea l'esito con il numero di quote rimborsate e il totale in euro.
+  const EsitoRimborso({required this.quoteRimborsate, required this.totale});
+
+  /// Numero di quote passate a `rimborsata` in questa richiesta.
+  final int quoteRimborsate;
+
+  /// Somma degli importi rimborsati, in euro.
+  final double totale;
+}
+
 abstract interface class GatewayPagamenti {
   /// Avvia il pagamento della quota e restituisce l'URL Checkout.
   ///
@@ -44,4 +59,13 @@ abstract interface class GatewayPagamenti {
   /// Il calcolo del netto e la creazione della transazione vengono svolti
   /// dalla Edge Function lato server, con DG1 e DG2.
   Future<void> disponiAccredito(String prenotazioneId);
+
+  /// Dispone il rimborso delle quote versate della partita annullata
+  /// [partitaId] (RF_PAG_3, D26/C21).
+  ///
+  /// Rimborso su Stripe, Transazioni `rimborso` e quote `rimborsata` li
+  /// scrive solo la Edge Function lato server (DG1, D26): il client riceve
+  /// soltanto l'esito. Gli errori arrivano come AppException con il codice
+  /// stabile della funzione (es. `nessuna_quota_versata`).
+  Future<EsitoRimborso> disponiRimborso(String partitaId);
 }

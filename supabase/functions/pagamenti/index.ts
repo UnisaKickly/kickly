@@ -13,10 +13,13 @@
 //   e registra la Transazione `pagamento` in_attesa. Il webhook che la completa
 //   e mette la Quota a `versata` e' KCK-231.
 // - `disponi_accredito`: invia al Gestore il netto della prenotazione (RF_PAG_2).
+// - `rimborsa_quote`: rimborsa le quote versate della partita Annullata
+//   (RF_PAG_3, KCK-323).
 
 import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
 import {
   collegaAccountGestore,
+  creaRimborsoStripe,
   creaSessioneCheckout,
   disponiTransferAccredito,
   ErroreStripe,
@@ -82,6 +85,28 @@ export interface DatiPrenotazioneAccredito {
 export interface TransazioneAccredito {
   id: string;
   stato: string;
+  riferimentoEsterno: string;
+}
+
+/** Partita letta per il rimborso delle quote (RF_PAG_3). */
+export interface DatiPartitaRimborso {
+  id: string;
+  stato: string;
+  organizzatoreId: string;
+  /** Prenotazione del campo della partita, se esiste (al piu' una). */
+  prenotazioneId: string | null;
+}
+
+/**
+ * Quota `versata` da rimborsare con il suo pagamento `completata`: l'id del
+ * pagamento diventa `transazione_originaria_id` del rimborso (D25) e il suo
+ * riferimento esterno e' l'id della Checkout Session.
+ */
+export interface QuotaVersataRimborso {
+  quotaId: string;
+  /** numeric di PostgreSQL: puo' arrivare come numero o come stringa. */
+  importo: unknown;
+  pagamentoId: string;
   riferimentoEsterno: string;
 }
 
@@ -151,6 +176,23 @@ export interface Dipendenze {
     riferimentoEsterno: string;
     dataEsito: Date;
   }) => Promise<"creata" | "conflitto">;
+  leggiPartitaRimborso: (
+    partitaId: string,
+  ) => Promise<DatiPartitaRimborso | null>;
+  /** Solo le quote `versata` della partita, ciascuna col pagamento completato. */
+  leggiQuoteVersatePartita: (
+    partitaId: string,
+  ) => Promise<QuotaVersataRimborso[]>;
+  /** Restituisce "conflitto" se il rimborso e' gia' registrato (23505). */
+  creaTransazioneRimborso: (dati: {
+    quotaId: string;
+    transazioneOriginariaId: string;
+    importo: number;
+    riferimentoEsterno: string;
+    dataEsito: Date;
+  }) => Promise<"creata" | "conflitto">;
+  /** Porta la Quota da `versata` a `rimborsata` (D25). */
+  aggiornaQuotaRimborsata: (quotaId: string) => Promise<void>;
 }
 
 /** Evento Stripe ricevuto dal webhook, dopo la verifica della firma. */
@@ -332,6 +374,24 @@ export async function gestisciRichiesta(
         return await disponiAccredito(
           accountId,
           corpo.prenotazione_id,
+          configurazione,
+          dipendenze,
+        );
+      case "rimborsa_quote":
+        if (
+          typeof corpo.partita_id !== "string" ||
+          !FORMATO_UUID.test(corpo.partita_id)
+        ) {
+          return rispondiErrore(
+            400,
+            "richiesta_non_valida",
+            "partita_id mancante",
+            origine,
+          );
+        }
+        return await rimborsaQuote(
+          accountId,
+          corpo.partita_id,
           configurazione,
           dipendenze,
         );
@@ -1046,6 +1106,167 @@ async function disponiAccredito(
 }
 
 /**
+ * Azione `rimborsa_quote` (RF_PAG_3, UC_PAG_1 A3, D6, D25, KCK-323).
+ *
+ * Ordine delle chiamate (non c'e' sequence diagram):
+ * 1. leggiPartitaRimborso(): la partita deve esistere, il chiamante deve
+ *    esserne l'organizzatore e la partita deve essere Annullata;
+ * 2. leggiQuoteVersatePartita(): solo le quote `versata`; se non ce ne sono
+ *    non parte nessun rimborso (`nessuna_quota_versata`, TC_5.3_2);
+ * 3. leggiAccreditiPrenotazione(): se il netto e' gia' stato accreditato al
+ *    Gestore il rimborso non e' ammesso (caso non coperto dal RAD, lo decidono
+ *    i PM);
+ * 4. per ogni quota: payment_intent dalla Checkout Session del pagamento,
+ *    rimborso su Stripe con chiave `rimborso_<id del pagamento>`,
+ *    creaTransazioneRimborso() `completata` e aggiornaQuotaRimborsata().
+ *
+ * Se Stripe rifiuta un rimborso ci si ferma: le quote gia' rimborsate restano
+ * `rimborsata`, le altre restano `versata` e una nuova richiesta le riprova
+ * (TC_5.3_3). La chiave di idempotenza legata al pagamento originario evita un
+ * secondo rimborso della stessa quota se la richiesta si ripete (DG2).
+ */
+async function rimborsaQuote(
+  accountId: string,
+  partitaIdRichiesta: string,
+  configurazione: Configurazione,
+  dipendenze: Dipendenze,
+): Promise<Response> {
+  const origine = configurazione.origineConsentita;
+  const chiave = configurazione.chiaveSegretaStripe;
+
+  // 1. Partita, organizzatore, stato.
+  const partita = await dipendenze.leggiPartitaRimborso(partitaIdRichiesta);
+  if (partita === null) {
+    return rispondiErrore(
+      404,
+      "partita_non_trovata",
+      "partita non trovata",
+      origine,
+    );
+  }
+  if (partita.organizzatoreId !== accountId) {
+    return rispondiErrore(
+      403,
+      "attore_non_autorizzato",
+      "solo l'organizzatore puo' chiedere il rimborso delle quote",
+      origine,
+    );
+  }
+  if (partita.stato !== "Annullata") {
+    return rispondiErrore(
+      409,
+      "partita_non_annullata",
+      "la partita non e' nello stato Annullata",
+      origine,
+    );
+  }
+
+  // 2. Quote versate.
+  const quote = await dipendenze.leggiQuoteVersatePartita(partita.id);
+  if (quote.length === 0) {
+    return rispondiErrore(
+      409,
+      "nessuna_quota_versata",
+      "nessuna quota versata da rimborsare",
+      origine,
+    );
+  }
+
+  // 3. Accredito gia' disposto al Gestore: il denaro non e' piu' sulla
+  //    piattaforma e il RAD non dice come recuperarlo.
+  if (partita.prenotazioneId !== null) {
+    const accrediti = await dipendenze.leggiAccreditiPrenotazione(
+      partita.prenotazioneId,
+    );
+    if (accrediti.some((transazione) => transazione.stato !== "fallita")) {
+      return rispondiErrore(
+        409,
+        "rimborso_non_ammesso",
+        "accredito gia' disposto al Gestore del Campo",
+        origine,
+      );
+    }
+  }
+
+  // 4. Rimborso di ogni quota. Gli importi vengono solo dal DB.
+  let quoteRimborsate = 0;
+  let totaleCentesimi = 0;
+  for (const quota of quote) {
+    const importo = Number(quota.importo);
+    if (!Number.isFinite(importo)) {
+      throw new Error("importo della quota non valido");
+    }
+    const importoCentesimi = Math.round(importo * 100);
+
+    const sessione = await leggiSessioneCheckout(
+      dipendenze.fetch,
+      chiave,
+      quota.riferimentoEsterno,
+    );
+    if (sessione.paymentIntent === null) {
+      throw new Error("payment_intent mancante");
+    }
+
+    let rimborso;
+    try {
+      rimborso = await creaRimborsoStripe(dipendenze.fetch, chiave, {
+        paymentIntent: sessione.paymentIntent,
+        importoCentesimi,
+        chiaveIdempotenza: `rimborso_${quota.pagamentoId}`,
+      });
+    } catch (errore) {
+      // 400, 402 e 404: Stripe ha rifiutato il rimborso (TC_5.3_3), per esempio
+      // pagamento gia' rimborsato o importo non ammesso. Rete, 5xx, chiave non
+      // valida (401/403), conflitto di idempotenza (409) e limite di richieste
+      // (429) restano ErroreStripe e diventano servizio_pagamento_non_disponibile.
+      if (
+        errore instanceof ErroreStripe && errore.stato !== null &&
+        [400, 402, 404].includes(errore.stato)
+      ) {
+        return rispostaRimborsoRifiutato(origine);
+      }
+      throw errore;
+    }
+    if (rimborso.status === "failed" || rimborso.status === "canceled") {
+      return rispostaRimborsoRifiutato(origine);
+    }
+
+    // Un conflitto vuol dire che lo stesso rimborso (stesso id Stripe, grazie
+    // alla chiave di idempotenza) e' gia' registrato: si completa la quota.
+    await dipendenze.creaTransazioneRimborso({
+      quotaId: quota.quotaId,
+      transazioneOriginariaId: quota.pagamentoId,
+      importo,
+      riferimentoEsterno: rimborso.id,
+      dataEsito: dipendenze.adesso(),
+    });
+    await dipendenze.aggiornaQuotaRimborsata(quota.quotaId);
+    quoteRimborsate += 1;
+    totaleCentesimi += importoCentesimi;
+  }
+
+  return rispondi(
+    200,
+    {
+      esito: "rimborso_disposto",
+      quote_rimborsate: quoteRimborsate,
+      totale: totaleCentesimi / 100,
+    },
+    origine,
+  );
+}
+
+/** Stripe ha rifiutato il rimborso: le quote non rimborsate restano versate. */
+function rispostaRimborsoRifiutato(origine: string): Response {
+  return rispondiErrore(
+    502,
+    "rimborso_rifiutato",
+    "rimborso rifiutato dal servizio di pagamento",
+    origine,
+  );
+}
+
+/**
  * Legge la sessione di un pagamento in_attesa. Restituisce null se Stripe
  * risponde 404 con `error.code` = `resource_missing`: la sessione non esiste e
  * si tratta come scaduta (decisione dei PM su KCK-225). Ogni altro errore,
@@ -1139,6 +1360,11 @@ type CodiceErrore =
   | "quote_non_versate"
   | "gestore_non_collegato"
   | "accredito_gia_disposto"
+  | "partita_non_trovata"
+  | "partita_non_annullata"
+  | "nessuna_quota_versata"
+  | "rimborso_rifiutato"
+  | "rimborso_non_ammesso"
   | "servizio_pagamento_non_disponibile"
   | "configurazione_non_valida"
   | "errore_interno";
@@ -1464,6 +1690,92 @@ function creaDipendenzeSupabase(): Dipendenze {
       if (error?.code === "23505") return "conflitto";
       if (error) throw new Error(`creaTransazioneAccredito: ${error.code}`);
       return "creata";
+    },
+
+    /**
+     * Legge stato e organizzatore della partita e la sua prenotazione, per
+     * autorizzare il rimborso e controllare gli accrediti gia' disposti.
+     */
+    async leggiPartitaRimborso(partitaId) {
+      const { data, error } = await db
+        .from("partita")
+        .select("id, stato, giocatore_id")
+        .eq("id", partitaId)
+        .maybeSingle();
+      if (error) throw new Error(`leggiPartitaRimborso: ${error.code}`);
+      if (!data) return null;
+      const prenotazione = await db
+        .from("prenotazione")
+        .select("id")
+        .eq("partita_id", partitaId)
+        .maybeSingle();
+      if (prenotazione.error) {
+        throw new Error(`leggiPartitaRimborso: ${prenotazione.error.code}`);
+      }
+      return {
+        id: data.id as string,
+        stato: data.stato as string,
+        organizzatoreId: data.giocatore_id as string,
+        prenotazioneId: (prenotazione.data?.id as string | undefined) ?? null,
+      };
+    },
+
+    /**
+     * Legge le quote `versata` della partita con il loro pagamento
+     * `completata`. Una quota versata senza pagamento completato e' un guasto
+     * dei dati: ci si ferma prima di chiamare Stripe.
+     */
+    async leggiQuoteVersatePartita(partitaId) {
+      const { data, error } = await db
+        .from("quota")
+        .select(
+          "id, importo, partecipazione!inner(partita_id), " +
+            "transazione(id, tipo, stato, riferimento_esterno)",
+        )
+        .eq("partecipazione.partita_id", partitaId)
+        .eq("stato_versamento", "versata");
+      if (error) throw new Error(`leggiQuoteVersatePartita: ${error.code}`);
+      // deno-lint-ignore no-explicit-any
+      return (data ?? []).map((riga: any) => {
+        // deno-lint-ignore no-explicit-any
+        const pagamento = (riga.transazione ?? []).find((t: any) =>
+          t.tipo === "pagamento" && t.stato === "completata"
+        );
+        if (!pagamento) {
+          throw new Error("leggiQuoteVersatePartita: pagamento mancante");
+        }
+        return {
+          quotaId: riga.id as string,
+          importo: riga.importo,
+          pagamentoId: pagamento.id as string,
+          riferimentoEsterno: pagamento.riferimento_esterno as string,
+        };
+      });
+    },
+
+    /** Registra il rimborso collegato al pagamento originario (D25). */
+    async creaTransazioneRimborso(dati) {
+      const { error } = await db.from("transazione").insert({
+        quota_id: dati.quotaId,
+        transazione_originaria_id: dati.transazioneOriginariaId,
+        tipo: "rimborso",
+        importo: dati.importo,
+        stato: "completata",
+        riferimento_esterno: dati.riferimentoEsterno,
+        data_esito: dati.dataEsito.toISOString(),
+      });
+      if (error?.code === "23505") return "conflitto";
+      if (error) throw new Error(`creaTransazioneRimborso: ${error.code}`);
+      return "creata";
+    },
+
+    async aggiornaQuotaRimborsata(quotaId) {
+      const { error } = await db
+        .from("quota")
+        .update({ stato_versamento: "rimborsata" })
+        .eq("id", quotaId)
+        .eq("stato_versamento", "versata");
+      if (error) throw new Error(`aggiornaQuotaRimborsata: ${error.code}`);
     },
   };
 }

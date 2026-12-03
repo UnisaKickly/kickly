@@ -23,6 +23,7 @@ import '../../features/utenza/domain/registrazione_control.dart';
 import '../../features/utenza/presentation/form_onboarding.dart';
 import '../../features/utenza/presentation/form_player_card.dart';
 import '../../features/utenza/presentation/impostazioni_account.dart';
+import '../../features/voto_notifiche/presentation/form_voto_mvp.dart';
 import '../provider/autenticazione_provider.dart';
 import '../theme/tema_kickly.dart';
 
@@ -166,6 +167,12 @@ class AppRouter {
              path: '/dashboard',
              builder: (BuildContext context, GoRouterState state) =>
                  const Dashboard(),
+           ),
+           // Voto MVP di una partita conclusa (KCK-319, UC_MVP_1).
+           GoRoute(
+             path: '/partite/:id/voto-mvp',
+             builder: (BuildContext context, GoRouterState state) =>
+                 FormVotoMVP(partitaId: state.pathParameters['id']!),
            ),
            // Riepilogo UI_PAR_3: riceve in extra i valori e il risultato
            // calcolato dal Control prima della conferma della partita.
