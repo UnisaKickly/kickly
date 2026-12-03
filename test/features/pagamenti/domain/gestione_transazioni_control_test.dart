@@ -185,7 +185,7 @@ void main() {
       );
 
       await expectLater(
-        controlMock.avviaPagamento(quotaId, partitaPagamentoId),
+        controlMock.avviaPagamento(quotaId),
         throwsA(isA<PartitaNonCompletaException>()),
       );
 
@@ -205,7 +205,7 @@ void main() {
           .thenAnswer((_) async => quotaConStato(StatoVersamento.versata));
 
       await expectLater(
-        controlMock.avviaPagamento(quotaId, partitaPagamentoId),
+        controlMock.avviaPagamento(quotaId),
         throwsA(isA<QuotaGiaVersataException>()),
       );
 
@@ -230,7 +230,7 @@ void main() {
       );
 
       await expectLater(
-        controlMock.avviaPagamento(quotaId, partitaPagamentoId),
+        controlMock.avviaPagamento(quotaId),
         throwsA(isA<TermineVersamentoScadutoException>()),
       );
 
@@ -252,7 +252,7 @@ void main() {
       );
 
       await expectLater(
-        controlMock.avviaPagamento(quotaId, partitaPagamentoId),
+        controlMock.avviaPagamento(quotaId),
         throwsA(isA<PagamentoAnnullatoException>()),
       );
 
@@ -276,7 +276,7 @@ void main() {
       );
 
       await expectLater(
-        controlMock.avviaPagamento(quotaId, partitaPagamentoId),
+        controlMock.avviaPagamento(quotaId),
         throwsA(isA<PagamentoRifiutatoException>()),
       );
 
@@ -300,7 +300,7 @@ void main() {
       );
 
       await expectLater(
-        controlMock.avviaPagamento(quotaId, partitaPagamentoId),
+        controlMock.avviaPagamento(quotaId),
         throwsA(isA<EsitoPagamentoNonPervenutoException>()),
       );
 
@@ -315,20 +315,9 @@ void main() {
     // autorizzato e confermato, con 3 quote ancora mancanti.
     // Esito atteso TCS: quota registrata come versata, quote mancanti da 3 a 2
     // e conferma dell'avvenuto versamento (UC_PAG_1, passo 6; UI_PAG_3).
+    // Il versamento lo registra il server (webhook, D26): il Control avvia la
+    // Checkout e, al ritorno, il riepilogo mostra la quota versata.
     test('tc_5_1_7_pagamento_avviato_e_stato_aggiornato', () async {
-      var lettureQuota = 0;
-      var lettureConteggio = 0;
-      when(() => quoteMock.leggiQuota(quotaId)).thenAnswer((_) async {
-        lettureQuota++;
-        return lettureQuota == 1
-            ? quotaDaVersare()
-            : quotaConStato(StatoVersamento.versata);
-      });
-      when(() => quoteMock.countDaVersareByPartita(partitaPagamentoId))
-          .thenAnswer((_) async {
-            lettureConteggio++;
-            return lettureConteggio == 1 ? 3 : 2;
-          });
       when(() => gatewayMock.richiediPagamento(quotaId)).thenAnswer(
         (_) async => const EsitoRichiestaPagamento(
           stato: StatoRichiestaPagamento.avviato,
@@ -336,15 +325,27 @@ void main() {
         ),
       );
 
-      final esito = await controlMock.avviaPagamento(
+      final prima = await controlMock.richiediRiepilogo(
+        quotaId,
+        partitaPagamentoId,
+      );
+      final richiesta = await controlMock.avviaPagamento(quotaId);
+
+      // Il webhook registra il versamento: la quota passa a versata e le
+      // quote mancanti scendono da 3 a 2.
+      when(() => quoteMock.leggiQuota(quotaId))
+          .thenAnswer((_) async => quotaConStato(StatoVersamento.versata));
+      when(() => quoteMock.countDaVersareByPartita(partitaPagamentoId))
+          .thenAnswer((_) async => 2);
+      final dopo = await controlMock.richiediRiepilogo(
         quotaId,
         partitaPagamentoId,
       );
 
-      expect(esito.richiesta.checkoutUrl, 'https://checkout.invalid/sessione');
-      expect(esito.quota.statoVersamento, StatoVersamento.versata);
-      expect(esito.quoteMancantiPrima, 3);
-      expect(esito.quoteMancanti, 2);
+      expect(richiesta.checkoutUrl, 'https://checkout.invalid/sessione');
+      expect(prima.quoteMancanti, 3);
+      expect(dopo.quota.statoVersamento, StatoVersamento.versata);
+      expect(dopo.quoteMancanti, 2);
       verify(() => gatewayMock.richiediPagamento(quotaId)).called(1);
       verifyNever(() => quoteMock.registraVersamento(any()));
       verifyNever(() => quoteMock.updateStatoVersamento(any(), any()));

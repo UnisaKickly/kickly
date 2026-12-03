@@ -121,43 +121,33 @@ class GestioneTransazioniControl {
   /// Legge la quota e il numero di quote ancora da versare per il riepilogo.
   ///
   /// La lettura serve alla GUI senza trasferire al client responsabilita' di
-  /// scrittura o conferma del pagamento.
+  /// scrittura o conferma del pagamento. La GUI la richiama anche al ritorno
+  /// dalla Checkout, quando il webhook ha gia' registrato il versamento
+  /// (UC_PAG_1, passo 6, TC_5.1_7).
   Future<({Quota quota, int quoteMancanti})> richiediRiepilogo(
     String quotaId,
     String partitaId,
   ) async {
-    final quota = await quotaRepository.leggiQuota(quotaId);
-    if (quota == null) {
-      throw AppException(
-        message: 'La quota richiesta non e\' disponibile.',
-        code: 'quota_non_trovata',
-      );
-    }
-
+    final quota = await _leggiQuota(quotaId);
     final quoteMancanti = await quotaRepository.countDaVersareByPartita(
       partitaId,
     );
     return (quota: quota, quoteMancanti: quoteMancanti);
   }
 
-  /// Avvia il pagamento e restituisce lo stato letto dopo la risposta del Gateway.
+  /// Avvia il pagamento della quota e restituisce l'URL della Checkout.
   ///
-  /// La conferma effettiva e' registrata dal server/webhook. I repository sono
-  /// riletti per esporre lo stato corrente, senza tentare scritture client-side.
-  Future<
-    ({
-      EsitoRichiestaPagamento richiesta,
-      Quota quota,
-      int quoteMancantiPrima,
-      int quoteMancanti,
-    })
-  >
-  avviaPagamento(String quotaId, String partitaId) async {
-    final riepilogoIniziale = await richiediRiepilogo(quotaId, partitaId);
-    if (riepilogoIniziale.quota.statoVersamento == StatoVersamento.versata) {
+  /// Non rilegge lo stato dopo la richiesta: il Giocatore non ha ancora
+  /// pagato, la quota diventa `versata` solo quando il webhook (D26) registra
+  /// l'esito. Per mostrare la conferma, la GUI richiama [richiediRiepilogo].
+  /// Prima del Gateway controlla che la quota sia ancora da versare, cosi'
+  /// una quota gia' versata (TC_5.1_2) non produce un nuovo addebito.
+  Future<EsitoRichiestaPagamento> avviaPagamento(String quotaId) async {
+    final quota = await _leggiQuota(quotaId);
+    if (quota.statoVersamento == StatoVersamento.versata) {
       throw QuotaGiaVersataException();
     }
-    if (riepilogoIniziale.quota.statoVersamento != StatoVersamento.daVersare) {
+    if (quota.statoVersamento != StatoVersamento.daVersare) {
       throw QuotaNonPagabileException();
     }
 
@@ -168,14 +158,19 @@ class GestioneTransazioniControl {
     if (richiesta.checkoutUrl == null || richiesta.checkoutUrl!.isEmpty) {
       throw AppException.unexpected(originalError: richiesta);
     }
+    return richiesta;
+  }
 
-    final riepilogoAggiornato = await richiediRiepilogo(quotaId, partitaId);
-    return (
-      richiesta: richiesta,
-      quota: riepilogoAggiornato.quota,
-      quoteMancantiPrima: riepilogoIniziale.quoteMancanti,
-      quoteMancanti: riepilogoAggiornato.quoteMancanti,
-    );
+  /// Legge la quota o segnala che non esiste o non e' visibile al Giocatore.
+  Future<Quota> _leggiQuota(String quotaId) async {
+    final quota = await quotaRepository.leggiQuota(quotaId);
+    if (quota == null) {
+      throw AppException(
+        message: 'La quota richiesta non e\' disponibile.',
+        code: 'quota_non_trovata',
+      );
+    }
+    return quota;
   }
 
   /// Invoca il Gateway e converte i codici applicativi della Edge Function.
