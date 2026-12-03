@@ -147,7 +147,8 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
   * Codice o link usato da chi e' gia' membro: messaggio "Sei gia' membro di questa lega", nessuna nuova adesione.
   * L'unico amministratore non puo' rimuovere se stesso: il class diagram prevede almeno un amministratore per lega (1..*); la richiesta e' rifiutata con "Nomina un altro amministratore prima di uscire". La cancellazione dell'account resta regolata da D12.
   * Un non membro che apre una lega non vede la DashboardLega: per una lega pubblica vede il comando per unirsi (UC_LEG_1 A1), per una privata il messaggio "Lega privata: serve un invito".
-* **Ticket coinvolti:** KCK-242, KCK-249, KCK-256, KCK-199, KCK-222, KCK-228, KCK-207, KCK-216; test frame TF_LEG_08, TF_LEG_16, TF_LEG_22, TF_LEG_25 (KCK-232)
+  * Storico degli incontri della DashboardLega (RF_LEG_4): solo le partite Conclusa, dalla piu' recente; le Annullata non si sono giocate e non compaiono ne' nello storico ne' tra le prossime partite (Aperta, Completa, Confermata, in ordine di data). Decisione dei PM su KCK-340.
+* **Ticket coinvolti:** KCK-242, KCK-249, KCK-256, KCK-199, KCK-222, KCK-228, KCK-207, KCK-216, KCK-340; test frame TF_LEG_08, TF_LEG_16, TF_LEG_22, TF_LEG_25 (KCK-232)
 
 ---
 

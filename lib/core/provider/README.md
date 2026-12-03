@@ -8,5 +8,7 @@ Tenerli qui permette di sostituire i Repository con dei mock nei test.
 Provider presenti: `autenticazione_provider.dart` (AutenticazioneControl e
 l'adattatore SessioneAutenticazione per il router, KCK-215),
 `gestione_lega_provider.dart` (GestioneLegaControl e id del Giocatore
-autenticato per FormLega e VistaLeghe, KCK-249). Gli altri provider
+autenticato per FormLega e VistaLeghe, KCK-249),
+`gestione_partita_provider.dart` (GestionePartitaControl, iniettato in
+GestioneLegaControl per la DashboardLega, KCK-340). Gli altri provider
 li aggiungono i ticket dei casi d'uso.

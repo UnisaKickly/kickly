@@ -25,11 +25,20 @@
 // LegaRepository.rimuoviMembro().
 // findMembriConRuolo legge nome, cognome e ruolo con un'unica query
 // (funzione SQL membri_lega, KCK-276).
+// Dashboard (RF_LEG_4, KCK-340; non c'e' un sequence diagram): DashboardLega
+// -> visualizzaDashboardLega() -> findById() -> findMembriConRuolo() ->
+// controllo dell'appartenenza (D17) ->
+// GestionePartitaControl.visualizzaPartiteLega() (component.puml ammette
+// solo Leghe -> Control di Partite, non PartitaRepository) -> riepilogo alla
+// GUI. Le statistiche di gol e assist della lega sono rinviate a KCK-351
+// (decisione dei PM su KCK-340).
 // La validazione dei dati sta qui, non nella GUI ne' nel repository (ticket
 // KCK-242). Nessun import di Flutter o di SDK esterni (DG9).
 import 'dart:math';
 
 import '../../../core/errors/app_exception.dart';
+import '../../partite/domain/gestione_partita_control.dart';
+import '../../partite/domain/partita.dart';
 import 'gestione_adesione_control.dart';
 import 'lega.dart';
 import 'lega_repository.dart';
@@ -161,19 +170,46 @@ class MembroNonTrovatoException extends AppException {
       );
 }
 
-/// Gestisce creazione, modifica e membri di una lega (UC_LEG_1 passi 1-4,
-/// RF_LEG_1, RF_LEG_3).
+/// Dashboard della lega aperta da chi non ne e' membro (D17, RF_LEG_4).
 ///
-/// Legge e scrive i dati solo tramite LegaRepository. L'id del Giocatore lo
+/// Un non membro non vede la DashboardLega. [legaPubblica] dice alla GUI
+/// cosa mostrare: per una lega pubblica il comando per unirsi (UC_LEG_1 A1),
+/// per una privata il messaggio di D17. Di norma la RLS nasconde gia' le
+/// leghe private ai non membri (che ricevono [LegaNonTrovataException]):
+/// il caso privato resta per coerenza con D17.
+class DashboardLegaNonVisibileException extends AppException {
+  /// Crea l'errore con il messaggio adatto alla privacy della lega.
+  DashboardLegaNonVisibileException({required this.legaPubblica})
+    : super(
+        message: legaPubblica
+            ? 'Unisciti alla lega per vederne la dashboard'
+            : 'Lega privata: serve un invito',
+        code: 'dashboard_lega_non_visibile',
+      );
+
+  /// Vero se la lega e' pubblica: la GUI mostra il comando per unirsi.
+  final bool legaPubblica;
+}
+
+/// Gestisce creazione, modifica, membri e dashboard di una lega (UC_LEG_1
+/// passi 1-4, RF_LEG_1, RF_LEG_3, RF_LEG_4).
+///
+/// Legge e scrive i dati delle leghe tramite LegaRepository; le partite
+/// della lega le chiede a GestionePartitaControl (component.puml:
+/// LegheControl ..> PartiteControl). L'id del Giocatore lo
 /// passa la GUI: nel component diagram dell'SDD il Control delle leghe non
 /// dipende da Gestione Utenza.
 class GestioneLegaControl {
-  /// Crea il Control con il repository delle leghe.
+  /// Crea il Control con il repository delle leghe e il Control delle
+  /// partite, che fornisce prossime partite e storico alla dashboard
+  /// (RF_LEG_4). E' obbligatorio: un cablaggio dimenticato deve fallire in
+  /// compilazione, non a runtime sulla dashboard (decisione dei PM, KCK-340).
   ///
   /// [orologio] restituisce l'ora attuale; si puo' sostituire nei test per
   /// avere una scadenza del codice d'invito prevedibile.
   GestioneLegaControl({
     required this._legaRepository,
+    required this._gestionePartitaControl,
     DateTime Function()? orologio,
   }) : _orologio = orologio ?? DateTime.now;
 
@@ -208,6 +244,7 @@ class GestioneLegaControl {
   static const _codiceUltimoAmministratore = '23514';
 
   final LegaRepository _legaRepository;
+  final GestionePartitaControl _gestionePartitaControl;
   final DateTime Function() _orologio;
   final Random _casuale = Random.secure();
 
@@ -516,6 +553,53 @@ class GestioneLegaControl {
       }
       rethrow;
     }
+  }
+
+  /// Restituisce i dati della DashboardLega (RF_LEG_4, UI_LEG_3).
+  ///
+  /// [idGiocatore] e' chi apre la dashboard. Il riepilogo contiene la lega
+  /// (con codice d'invito e scadenza), i membri con ruolo, se chi chiede e'
+  /// amministratore (per i comandi riservati, D13), le prossime partite e lo
+  /// storico (solo partite Conclusa, D17). Le statistiche di gol e assist
+  /// sono rinviate a KCK-351 (decisione dei PM su KCK-340).
+  /// Ordine dei controlli (decisione dei PM su KCK-340): lega, membri,
+  /// appartenenza, poi partite, cosi' un non membro non legge le partite.
+  /// Lancia [LegaNonTrovataException] se la lega non esiste o non e' visibile
+  /// e [DashboardLegaNonVisibileException] se [idGiocatore] non e' membro
+  /// (D17); gli errori di rete arrivano come AppException del repository.
+  Future<
+    ({
+      Lega lega,
+      List<MembroLega> membri,
+      bool amministratore,
+      List<Partita> prossimePartite,
+      List<Partita> storico,
+    })
+  >
+  visualizzaDashboardLega({
+    required String idLega,
+    required String idGiocatore,
+  }) async {
+    final Lega lega = await _trovaLega(idLega);
+    final List<MembroLega> membri = await _legaRepository.findMembriConRuolo(
+      idLega,
+    );
+    final MembroLega? chiChiede = membri
+        .where((MembroLega m) => m.idGiocatore == idGiocatore)
+        .firstOrNull;
+    if (chiChiede == null) {
+      throw DashboardLegaNonVisibileException(
+        legaPubblica: lega.privacy == PrivacyLega.pubblica,
+      );
+    }
+    final partite = await _gestionePartitaControl.visualizzaPartiteLega(idLega);
+    return (
+      lega: lega,
+      membri: membri,
+      amministratore: chiChiede.amministratore,
+      prossimePartite: partite.prossime,
+      storico: partite.storico,
+    );
   }
 
   /// Restituisce la lega o lancia [LegaNonTrovataException].
