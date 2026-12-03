@@ -177,6 +177,28 @@ class PrenotazioneControl {
     }
   }
 
+  /// Libera lo slot prenotato dalla partita [partitaId] (RF_PAR_3, D6): la
+  /// Prenotazione passa a `liberato` e la scadenza del blocco si azzera
+  /// (D24), cosi' il campo torna prenotabile da altri.
+  ///
+  /// La chiama GestionePartitaControl.gestisciAnnullamento DOPO aver portato
+  /// la partita ad Annullata: la policy RLS su `prenotazione` permette
+  /// all'organizzatore di liberare lo slot solo di una partita gia'
+  /// Annullata. Se la partita non ha una Prenotazione (o e' gia' liberata)
+  /// non c'e' niente da liberare. Gli errori del repository si propagano.
+  Future<void> liberaSlot(String partitaId) async {
+    final prenotazione = await prenotazioneRepository.findByPartita(partitaId);
+    if (prenotazione == null ||
+        prenotazione.statoBlocco == StatoBlocco.liberato) {
+      return;
+    }
+    await prenotazioneRepository.updateStatoBlocco(
+      prenotazione.id,
+      StatoBlocco.liberato,
+      null,
+    );
+  }
+
   /// Alternative da proporre quando creaPartitaConSlot trova lo slot gia'
   /// preso. Se rileggere orari o slot occupati fallisce con un errore del
   /// repository ([AppException]), la lista e' vuota: all'utente basta sapere
