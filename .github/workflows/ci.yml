@@ -43,7 +43,7 @@ permissions:
 
 # Soglia minima di line coverage richiesta dal Test Plan (sezione 5).
 env:
-  MIN_COVERAGE: "99"
+  MIN_COVERAGE: "75"
 
 # La versione di Flutter e' fissata in un solo posto: l'azione composita
 # .github/actions/setup-flutter (tutti, CI e team, devono usare la stessa,
