@@ -1,4 +1,4 @@
-// Test unitari di GestioneLegaControl per le scelte errate di RF_LEG_1 e RF_LEG_2.
+// Test unitari di GestioneLegaControl per i test case di RF_LEG_1 e RF_LEG_2.
 // Input e oracoli derivano da C12_TCS, sez. 1.2.1 e 1.2.2.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kickly/features/leghe/domain/gestione_lega_control.dart';
@@ -14,7 +14,7 @@ class _MockLegaRepository extends Mock implements LegaRepository {}
 class _MockGestionePartitaControl extends Mock
     implements GestionePartitaControl {}
 
-/// Verifica i casi negativi di creazione, modifica e condivisione inviti.
+/// Verifica creazione, modifica e condivisione degli inviti di una lega.
 void main() {
   const idLega = 'lega-test';
   const idGiocatore = 'giocatore-test';
@@ -149,6 +149,82 @@ void main() {
     verifyNever(() => mockLegaRepository.createLega(any(), any()));
   });
 
+  /// Codice d'invito valido secondo D29: 8 caratteri senza 0/O e 1/I.
+  final formatoCodice = RegExp(r'^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$');
+
+  /// Prepara una creazione che va a buon fine: nome libero, codice mai usato e
+  /// repository che restituisce la lega salvata con l'id assegnato dal DB.
+  void preparaCreazione() {
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => false);
+    when(() => mockLegaRepository.findByCodiceInvito(any()))
+        .thenAnswer((_) async => null);
+    when(() => mockLegaRepository.createLega(any(), any()))
+        .thenAnswer((invocation) async {
+          final richiesta = invocation.positionalArguments.first as Lega;
+          return Lega(
+            id: idLega,
+            nome: richiesta.nome,
+            tipologiaMatch: richiesta.tipologiaMatch,
+            privacy: richiesta.privacy,
+            codiceInvito: richiesta.codiceInvito,
+            scadenzaCodiceInvito: richiesta.scadenzaCodiceInvito,
+          );
+        });
+  }
+
+  /// Controlla che la lega sia stata salvata una sola volta, con il creatore
+  /// come Amministratore (secondo argomento di createLega, D23).
+  Lega legaSalvata() =>
+      verify(() => mockLegaRepository.createLega(captureAny(), idGiocatore))
+              .captured
+              .single
+          as Lega;
+
+  // TC_2.1_5: dati validi, la lega privata viene creata con un codice d'invito.
+  test('tc_2_1_5_dati_validi_creano_lega_privata', () async {
+    preparaCreazione();
+
+    final lega = await control.creaLega(
+      nome: 'Amici del Calcetto',
+      tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+      privacy: PrivacyLega.privata,
+      idGiocatore: idGiocatore,
+    );
+
+    final salvata = legaSalvata();
+    expect(salvata.nome, 'Amici del Calcetto');
+    expect(salvata.tipologiaMatch, TipologiaMatch.cinqueVsCinque);
+    expect(salvata.privacy, PrivacyLega.privata);
+    expect(salvata.codiceInvito, matches(formatoCodice));
+    expect(lega.codiceInvito, salvata.codiceInvito);
+    // L'univocita' del codice si verifica prima di salvarlo.
+    verify(() => mockLegaRepository.findByCodiceInvito(salvata.codiceInvito!))
+        .called(1);
+  });
+
+  // TC_2.1_6: la lega pubblica viene creata e salvata come Pubblica. La
+  // visibilita' nella ricerca e l'accesso diretto (UC_LEG_1 A1) dipendono da
+  // questo valore: la ricerca e' del repository, l'accesso diretto e'
+  // verificato da TC_2.2_11.
+  test('tc_2_1_6_dati_validi_creano_lega_pubblica', () async {
+    preparaCreazione();
+
+    final lega = await control.creaLega(
+      nome: 'Calcio Aperto Salerno',
+      tipologiaMatch: TipologiaMatch.setteVsSette,
+      privacy: PrivacyLega.pubblica,
+      idGiocatore: idGiocatore,
+    );
+
+    final salvata = legaSalvata();
+    expect(salvata.nome, 'Calcio Aperto Salerno');
+    expect(salvata.tipologiaMatch, TipologiaMatch.setteVsSette);
+    expect(salvata.privacy, PrivacyLega.pubblica);
+    expect(salvata.codiceInvito, matches(formatoCodice));
+    expect(lega.privacy, PrivacyLega.pubblica);
+  });
+
   // TC_2.1_7: un membro non amministratore non può modificare la lega.
   test('tc_2_1_7_giocatore_non_amministratore_non_modifica_lega', () async {
     preparaModifica(amministratore: false);
@@ -211,6 +287,34 @@ void main() {
     verifyNever(() => mockLegaRepository.updateLega(any()));
   });
 
+  // TC_2.1_10: l'amministratore salva un nome nuovo non ancora registrato.
+  test('tc_2_1_10_nome_nuovo_valido_viene_salvato', () async {
+    preparaModifica(amministratore: true);
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => false);
+    when(() => mockLegaRepository.updateLega(any())).thenAnswer(
+      (invocation) async => invocation.positionalArguments.first as Lega,
+    );
+
+    final lega = await control.modificaDettagliLega(
+      idLega: idLega,
+      nome: 'Amici del Giovedì',
+      tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+      privacy: PrivacyLega.privata,
+      idGiocatore: idGiocatore,
+    );
+
+    final salvata =
+        verify(() => mockLegaRepository.updateLega(captureAny()))
+                .captured
+                .single
+            as Lega;
+    expect(salvata.id, idLega);
+    expect(salvata.nome, 'Amici del Giovedì');
+    // La lega restituita e' quella che la dashboard mostra aggiornata.
+    expect(lega.nome, 'Amici del Giovedì');
+  });
+
   // TC_2.2_1: un membro non amministratore non può generare inviti.
   test('tc_2_2_1_giocatore_non_amministratore_non_genera_inviti', () async {
     when(() => mockLegaRepository.isAmministratore(any(), any()))
@@ -222,5 +326,46 @@ void main() {
     );
 
     verifyNever(() => mockLegaRepository.updateLega(any()));
+  });
+
+  // TC_2.2_2: l'amministratore genera un nuovo codice e il relativo link. La
+  // TCS non dice se esiste gia' un codice: si parte da uno scaduto, perche' un
+  // codice ancora valido viene riusato e non se ne genererebbe uno nuovo.
+  test('tc_2_2_2_amministratore_genera_codice_e_link', () async {
+    when(() => mockLegaRepository.isAmministratore(idLega, idGiocatore))
+        .thenAnswer((_) async => true);
+    when(() => mockLegaRepository.findById(idLega)).thenAnswer(
+      (_) async => Lega(
+        id: idLega,
+        nome: 'Amici del Calcetto',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        codiceInvito: 'KCK2A2B2',
+        scadenzaCodiceInvito: DateTime.utc(2020),
+      ),
+    );
+    when(() => mockLegaRepository.findByCodiceInvito(any()))
+        .thenAnswer((_) async => null);
+    when(() => mockLegaRepository.updateLega(any())).thenAnswer(
+      (invocation) async => invocation.positionalArguments.first as Lega,
+    );
+
+    final link = await control.generaLinkInvito(
+      idLega: idLega,
+      idGiocatore: idGiocatore,
+    );
+
+    final salvata =
+        verify(() => mockLegaRepository.updateLega(captureAny()))
+                .captured
+                .single
+            as Lega;
+    expect(salvata.id, idLega);
+    expect(salvata.codiceInvito, matches(formatoCodice));
+    expect(salvata.codiceInvito, isNot('KCK2A2B2'));
+    expect(link, '$indirizzoBaseInvito#/lega/invito/${salvata.codiceInvito}');
+    // Univocita' del nuovo codice.
+    verify(() => mockLegaRepository.findByCodiceInvito(salvata.codiceInvito!))
+        .called(1);
   });
 }
