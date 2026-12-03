@@ -7,6 +7,8 @@
 // test si sostituiscono con `overrideWithValue(...)`.
 // KCK-312 aggiunge il provider di GestioneAdesioneControl per FormAdesioneLega
 // (fuori ambito del ticket, approvato da simona).
+// KCK-340 inietta GestionePartitaControl in GestioneLegaControl per la
+// DashboardLega (RF_LEG_4), con l'autorizzazione dei PM.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/leghe/data/supabase_lega_repository.dart';
@@ -14,14 +16,17 @@ import '../../features/leghe/domain/gestione_adesione_control.dart';
 import '../../features/leghe/domain/gestione_lega_control.dart';
 import '../persistence/supabase_client_provider.dart';
 import 'autenticazione_provider.dart';
+import 'gestione_partita_provider.dart';
 
-/// Control di creazione, modifica ed elenco delle leghe (RF_LEG_1).
+/// Control di creazione, modifica, elenco, membri e dashboard delle leghe
+/// (RF_LEG_1, RF_LEG_3, RF_LEG_4).
 final Provider<GestioneLegaControl> gestioneLegaControlProvider =
     Provider<GestioneLegaControl>((Ref ref) {
       return GestioneLegaControl(
         legaRepository: SupabaseLegaRepository(
           ref.watch(supabaseClientProvider),
         ),
+        gestionePartitaControl: ref.watch(gestionePartitaControlProvider),
       );
     });
 

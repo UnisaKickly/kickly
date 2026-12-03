@@ -10,6 +10,10 @@
 // getDisponibilita -> CampoRepository.getDisponibilita;
 // GestionePartitaControl.richiediRiepilogo -> getTariffa ->
 // CampoRepository.getTariffa.
+// Elenco dei campi (UC_PAR_1 passo 2, KCK-340, decisione dei PM; non c'e' un
+// sequence diagram): FormCreazionePartita -> visualizzaCampi ->
+// CampoRepository.findAll.
+import 'campo.dart';
 import 'campo_repository.dart';
 
 /// Espone ai Control delle partite i dati del Campo che servono a creare una
@@ -38,5 +42,17 @@ class GestioneCampiControl {
   /// La usa GestionePartitaControl per calcolare la quota del riepilogo.
   Future<double?> getTariffa(String campoId) async {
     return _campoRepository.getTariffa(campoId);
+  }
+
+  /// Restituisce tutti i campi tra cui l'Organizzatore sceglie quello della
+  /// partita (UC_PAR_1 passo 2), ordinati per nome.
+  ///
+  /// Metodo aggiunto dai PM su KCK-340: D22 e il class diagram non avevano
+  /// un modo per elencare i campi, ma la GUI di creazione partita (KCK-314)
+  /// ne ha bisogno. Come gli altri metodi non verifica il ruolo: il Campo e'
+  /// leggibile da ogni utente autenticato. Gli errori di rete arrivano come
+  /// AppException del repository.
+  Future<List<Campo>> visualizzaCampi() async {
+    return _campoRepository.findAll();
   }
 }

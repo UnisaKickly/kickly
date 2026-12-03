@@ -15,6 +15,7 @@ import '../../features/leghe/domain/lega.dart';
 import '../../features/leghe/presentation/form_adesione_lega.dart';
 import '../../features/leghe/presentation/form_lega.dart';
 import '../../features/leghe/presentation/vista_leghe.dart';
+import '../../features/pagamenti/presentation/interfaccia_pagamento.dart';
 import '../../features/partite/domain/gestione_partita_control.dart';
 import '../../features/partite/domain/gestione_partecipazione_control.dart';
 import '../../features/partite/presentation/dettaglio_partita.dart';
@@ -26,6 +27,7 @@ import '../../features/utenza/presentation/form_player_card.dart';
 import '../../features/utenza/presentation/impostazioni_account.dart';
 import '../../features/voto_notifiche/presentation/form_voto_mvp.dart';
 import '../provider/autenticazione_provider.dart';
+import '../provider/gestione_transazioni_provider.dart';
 import '../theme/tema_kickly.dart';
 
 /// Espone lo stato minimo di autenticazione richiesto dal router.
@@ -82,6 +84,7 @@ class AppRouter {
                // autenticato.
                state.matchedLocation.startsWith('/partite/') ||
                state.matchedLocation.startsWith('/leghe') ||
+               state.matchedLocation.startsWith('/pagamento/') ||
                // Link d'invito (KCK-312): per unirsi serve un Giocatore
                // autenticato; senza sessione si torna all'inizio.
                state.matchedLocation.startsWith('/lega/invito/');
@@ -168,6 +171,26 @@ class AppRouter {
              path: '/dashboard',
              builder: (BuildContext context, GoRouterState state) =>
                  const Dashboard(),
+           ),
+           // Pagamento della quota (KCK-316, UC_PAG_1): il Control arriva dal
+           // provider, i metadati opzionali dalla schermata chiamante.
+           GoRoute(
+             path: '/pagamento/:quotaId/:partitaId',
+             builder: (BuildContext context, GoRouterState state) {
+               final Map<String, Object?>? dati = _datiPagamento(state.extra);
+               return InterfacciaPagamento(
+                 control: ProviderScope.containerOf(
+                   context,
+                   listen: false,
+                 ).read(gestioneTransazioniControlProvider),
+                 quotaId: state.pathParameters['quotaId']!,
+                 partitaId: state.pathParameters['partitaId']!,
+                 titoloPartita: dati?['titoloPartita'] as String?,
+                 nomeCampo: dati?['nomeCampo'] as String?,
+                 costoCampo: dati?['costoCampo'] as double?,
+                 numPartecipanti: dati?['numPartecipanti'] as int?,
+               );
+             },
            ),
            // Voto MVP di una partita conclusa (KCK-319, UC_MVP_1).
            GoRoute(
@@ -490,6 +513,22 @@ class AppRouter {
       if (extra['eta'] is int) 'eta': extra['eta'],
       if (extra['ruoloConfermato'] is bool)
         'ruoloConfermato': extra['ruoloConfermato'],
+    };
+  }
+
+  /// Accetta soltanto i metadati opzionali riconosciuti dalla schermata pagamenti.
+  static Map<String, Object?>? _datiPagamento(Object? extra) {
+    if (extra is! Map) {
+      return null;
+    }
+    return {
+      if (extra['titoloPartita'] is String)
+        'titoloPartita': extra['titoloPartita'],
+      if (extra['nomeCampo'] is String) 'nomeCampo': extra['nomeCampo'],
+      if (extra['costoCampo'] is num)
+        'costoCampo': (extra['costoCampo'] as num).toDouble(),
+      if (extra['numPartecipanti'] is int)
+        'numPartecipanti': extra['numPartecipanti'],
     };
   }
 

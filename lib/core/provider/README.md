@@ -9,5 +9,9 @@ Provider presenti: `autenticazione_provider.dart` (AutenticazioneControl e
 l'adattatore SessioneAutenticazione per il router, KCK-215),
 `gestione_lega_provider.dart` (GestioneLegaControl e id del Giocatore
 autenticato per FormLega e VistaLeghe, KCK-249),
-`voto_mvp_provider.dart` (VotoMVPControl per FormVotoMVP, KCK-319). Gli altri
+`gestione_partita_provider.dart` (GestionePartitaControl, iniettato in
+GestioneLegaControl per la DashboardLega, e GestioneCampiControl per
+l'elenco dei campi, KCK-340),
+`gestione_transazioni_provider.dart` (GestioneTransazioniControl per
+InterfacciaPagamento, KCK-316), `voto_mvp_provider.dart` (VotoMVPControl per FormVotoMVP, KCK-319). Gli altri
 provider li aggiungono i ticket dei casi d'uso.

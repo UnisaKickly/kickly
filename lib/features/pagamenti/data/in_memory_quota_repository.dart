@@ -13,6 +13,7 @@ class InMemoryQuotaRepository implements QuotaRepository {
   InMemoryQuotaRepository({
     Iterable<Quota>? quote,
     Map<String, String>? partecipazionePartite,
+    Map<String, String>? partecipazioneGiocatori,
   }) {
     if (quote != null) {
       for (final quota in quote) {
@@ -22,10 +23,14 @@ class InMemoryQuotaRepository implements QuotaRepository {
     if (partecipazionePartite != null) {
       _partecipazionePartite.addAll(partecipazionePartite);
     }
+    if (partecipazioneGiocatori != null) {
+      _partecipazioneGiocatori.addAll(partecipazioneGiocatori);
+    }
   }
 
   final Map<String, Quota> _quote = {};
   final Map<String, String> _partecipazionePartite = {};
+  final Map<String, String> _partecipazioneGiocatori = {};
   int _nextId = 1;
 
   /// Genera un UUID fittizio stabile per una quota creata nei test.
@@ -67,6 +72,22 @@ class InMemoryQuotaRepository implements QuotaRepository {
   @visibleForTesting
   void aggiungiQuota(Quota quota) {
     _quote[quota.id] = quota;
+  }
+
+  @override
+  /// Cerca la quota del Giocatore per la partita usando le associazioni
+  /// partecipazione-giocatore e partecipazione-partita dei test.
+  Future<Quota?> findByGiocatoreEPartita(
+    String giocatoreId,
+    String partitaId,
+  ) async {
+    for (final quota in _quote.values) {
+      if (_partecipazioneGiocatori[quota.partecipazioneId] == giocatoreId &&
+          _partecipazionePartite[quota.partecipazioneId] == partitaId) {
+        return quota;
+      }
+    }
+    return null;
   }
 
   @override

@@ -58,6 +58,15 @@ class SupabaseCampoRepository implements CampoRepository {
   }
 
   @override
+  /// Restituisce tutti i Campo ordinati per nome (scelta del campo, UC_PAR_1).
+  Future<List<Campo>> findAll() {
+    return _execute(() async {
+      final rows = await _client.from('campo').select().order('nome');
+      return rows.map<Campo>(Campo.fromJson).toList();
+    });
+  }
+
+  @override
   /// Inserisce un nuovo Campo assegnandone l'identificativo al database.
   Future<Campo> createCampo(Campo campo) {
     return _execute(() async {
