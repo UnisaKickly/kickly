@@ -19,6 +19,7 @@ import '../../features/leghe/presentation/vista_leghe.dart';
 import '../../features/pagamenti/presentation/interfaccia_pagamento.dart';
 import '../../features/partite/domain/gestione_partita_control.dart';
 import '../../features/partite/domain/partita.dart';
+import '../../features/partite/presentation/dashboard.dart';
 import '../../features/partite/presentation/dettaglio_partita.dart';
 import '../../features/partite/presentation/form_creazione_partita.dart';
 import '../../features/strutture/domain/campo.dart';
@@ -184,7 +185,7 @@ class AppRouter {
                    GoRoute(
                      path: '/dashboard',
                      builder: (BuildContext context, GoRouterState state) =>
-                         const Center(child: Text('Home')),
+                         const Dashboard.home(),
                    ),
                  ],
                ),
@@ -193,7 +194,7 @@ class AppRouter {
                    GoRoute(
                      path: '/partite',
                      builder: (BuildContext context, GoRouterState state) =>
-                         const Center(child: Text('Partite')),
+                         const Dashboard.partite(),
                      routes: [
                        // Questi flussi usano il Navigator radice per coprire
                        // la shell e lasciare spazio al contenuto.
