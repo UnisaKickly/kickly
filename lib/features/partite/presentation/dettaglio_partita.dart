@@ -10,6 +10,7 @@ import '../../../core/provider/gestione_transazioni_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
 import '../../pagamenti/domain/gestione_transazioni_control.dart';
 import '../../pagamenti/domain/quota.dart';
+import '../../pagamenti/presentation/sezione_rimborso.dart';
 import '../../strutture/domain/campo.dart';
 import '../domain/gestione_partita_control.dart';
 import '../domain/gestione_partecipazione_control.dart';
@@ -779,6 +780,8 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                   key: const Key('dettaglio_partita_annullamento_errore'),
                 ),
               ),
+            if (_partitaAnnullata)
+              SezioneRimborso(partitaId: widget.partita!.id),
             const SizedBox(height: 12),
             Card(
               child: Padding(
