@@ -12,11 +12,14 @@ import 'package:go_router/go_router.dart';
 import '../../app.dart';
 import '../../features/leghe/domain/gestione_lega_control.dart';
 import '../../features/leghe/domain/lega.dart';
+import '../../features/leghe/presentation/dashboard_lega.dart';
 import '../../features/leghe/presentation/form_adesione_lega.dart';
 import '../../features/leghe/presentation/form_lega.dart';
 import '../../features/leghe/presentation/vista_leghe.dart';
 import '../../features/pagamenti/presentation/interfaccia_pagamento.dart';
 import '../../features/partite/domain/gestione_partita_control.dart';
+import '../../features/partite/domain/partita.dart';
+import '../../features/partite/presentation/dashboard.dart';
 import '../../features/partite/presentation/dettaglio_partita.dart';
 import '../../features/partite/presentation/form_creazione_partita.dart';
 import '../../features/strutture/domain/campo.dart';
@@ -25,6 +28,7 @@ import '../../features/utenza/presentation/form_onboarding.dart';
 import '../../features/utenza/presentation/form_player_card.dart';
 import '../../features/utenza/presentation/impostazioni_account.dart';
 import '../../features/voto_notifiche/presentation/form_voto_mvp.dart';
+import 'shell_navigazione_principale.dart';
 import '../provider/autenticazione_provider.dart';
 import '../provider/gestione_transazioni_provider.dart';
 import '../theme/tema_kickly.dart';
@@ -59,6 +63,11 @@ class SessioneNonAutenticata implements SessioneProvider {
   void removeListener(VoidCallback listener) {}
 }
 
+/// Navigator radice usato dai flussi che devono coprire la shell principale.
+final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>(
+  debugLabel: 'root',
+);
+
 /// Configura le rotte e impedisce l'accesso alla dashboard senza sessione.
 class AppRouter {
   /// Crea il router usando il provider di sessione fornito dall'app o dai test.
@@ -69,6 +78,7 @@ class AppRouter {
     required SessioneProvider sessioneProvider,
     RegistrazioneControl? registrazioneControl,
   }) : router = GoRouter(
+         navigatorKey: _rootNavigatorKey,
          initialLocation: '/',
          refreshListenable: sessioneProvider,
          redirect: (BuildContext context, GoRouterState state) {
@@ -78,9 +88,10 @@ class AppRouter {
            // autenticato (entry condition di UC_LEG_1).
            final bool nellaZonaAutenticata =
                state.matchedLocation == '/dashboard' ||
+               state.matchedLocation == '/partite' ||
                state.matchedLocation == '/impostazioni-account' ||
-               // Creazione e riepilogo partita richiedono un Giocatore
-               // autenticato.
+               // Flussi secondari e dettaglio partita richiedono un Giocatore
+               // autenticato anche quando sono mostrati fuori dalla shell.
                state.matchedLocation.startsWith('/partite/') ||
                state.matchedLocation.startsWith('/leghe') ||
                state.matchedLocation.startsWith('/pagamento/') ||
@@ -161,15 +172,163 @@ class AppRouter {
                );
              },
            ),
-           GoRoute(
-             path: '/impostazioni-account',
-             builder: (BuildContext context, GoRouterState state) =>
-                 const ImpostazioniAccount(),
-           ),
-           GoRoute(
-             path: '/dashboard',
-             builder: (BuildContext context, GoRouterState state) =>
-                 const Dashboard(),
+           // Shell delle quattro sezioni principali (KCK-364).
+           StatefulShellRoute.indexedStack(
+             builder: (
+               BuildContext context,
+               GoRouterState state,
+               StatefulNavigationShell navigationShell,
+             ) => ShellNavigazionePrincipale(navigationShell: navigationShell),
+             branches: [
+               StatefulShellBranch(
+                 routes: [
+                   GoRoute(
+                     path: '/dashboard',
+                     builder: (BuildContext context, GoRouterState state) =>
+                         const Dashboard.home(),
+                   ),
+                 ],
+               ),
+               StatefulShellBranch(
+                 routes: [
+                   GoRoute(
+                     path: '/partite',
+                     builder: (BuildContext context, GoRouterState state) =>
+                         const Dashboard.partite(),
+                     routes: [
+                       // Questi flussi usano il Navigator radice per coprire
+                       // la shell e lasciare spazio al contenuto.
+                       // Riepilogo UI_PAR_3: usa i dati verificati dal Control.
+                       GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
+                         path: 'nuova/riepilogo',
+                         builder: (BuildContext context, GoRouterState state) {
+                           final dati = _datiRiepilogoPartita(state.extra);
+                           if (dati == null) {
+                             return _schermataErroreArgomenti(
+                               'I dati del riepilogo non sono disponibili. '
+                               'Torna al modulo e riprova.',
+                             );
+                           }
+                           return DettaglioPartita(
+                             gestionePartitaControl:
+                                 dati.gestionePartitaControl,
+                             dataOra: dati.dataOra,
+                             campo: dati.campo,
+                             tipologia: dati.tipologia,
+                             numPartecipantiRichiesti:
+                                 dati.numPartecipantiRichiesti,
+                             privacy: dati.privacy,
+                             giocatoreId: dati.giocatoreId,
+                             tariffaOraria: dati.tariffaOraria,
+                             quotaIndividuale: dati.quotaIndividuale,
+                             legaId: dati.legaId,
+                             nomeLega: dati.nomeLega,
+                           );
+                         },
+                       ),
+                       // Creazione UI_PAR_2: riceve Control, Campi e Lega
+                       // preselezionata dal chiamante.
+                       GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
+                         path: 'nuova',
+                         builder: (BuildContext context, GoRouterState state) {
+                           final dati = _datiNuovaPartita(state.extra);
+                           if (dati == null) {
+                             return _schermataErroreArgomenti(
+                               'Per creare una partita servono il Control e '
+                               'la lista dei campi. Torna indietro e riapri '
+                               'il modulo.',
+                             );
+                           }
+                           final String? giocatoreId =
+                               ProviderScope.containerOf(context, listen: false)
+                                   .read(autenticazioneControlProvider)
+                                   .idAccountAutenticato;
+                           return FormCreazionePartita(
+                             gestionePartitaControl:
+                                 dati.gestionePartitaControl,
+                             campi: dati.campi,
+                             giocatoreId: giocatoreId,
+                             legaId: dati.legaId,
+                             nomeLega: dati.nomeLega,
+                           );
+                         },
+                       ),
+                       // Voto MVP di una partita conclusa (KCK-319).
+                       GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
+                         path: ':id/voto-mvp',
+                         builder: (BuildContext context, GoRouterState state) =>
+                             FormVotoMVP(
+                               partitaId: state.pathParameters['id']!,
+                             ),
+                       ),
+                     ],
+                   ),
+                 ],
+               ),
+               StatefulShellBranch(
+                 routes: [
+                   GoRoute(
+                     path: '/leghe',
+                     builder: (BuildContext context, GoRouterState state) =>
+                         const VistaLeghe(),
+                     routes: [
+                       // La dashboard resta nella shell; creazione, adesione
+                       // e modifica aprono invece sul Navigator radice.
+                       // Le rotte statiche precedono `:id`.
+                       GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
+                         path: 'nuova',
+                         builder: (BuildContext context, GoRouterState state) =>
+                             const FormLega(),
+                       ),
+                       GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
+                         path: 'unisciti',
+                         builder: (BuildContext context, GoRouterState state) =>
+                             const FormAdesioneLega(),
+                       ),
+                       GoRoute(
+                         path: ':id',
+                         builder: (BuildContext context, GoRouterState state) =>
+                             DashboardLega(
+                               idLega: state.pathParameters['id']!,
+                               lega: state.extra is Lega
+                                   ? state.extra! as Lega
+                                   : null,
+                             ),
+                         routes: [
+                           GoRoute(
+                             parentNavigatorKey: _rootNavigatorKey,
+                             path: 'modifica',
+                             redirect:
+                                 (BuildContext context, GoRouterState state) =>
+                                     state.extra is Lega
+                                     ? null
+                                     : '/leghe/${state.pathParameters['id']}',
+                             builder: (
+                               BuildContext context,
+                               GoRouterState state,
+                             ) => FormLega(lega: state.extra! as Lega),
+                           ),
+                         ],
+                       ),
+                     ],
+                   ),
+                 ],
+               ),
+               StatefulShellBranch(
+                 routes: [
+                   GoRoute(
+                     path: '/impostazioni-account',
+                     builder: (BuildContext context, GoRouterState state) =>
+                         const ImpostazioniAccount(),
+                   ),
+                 ],
+               ),
+             ],
            ),
            // Pagamento della quota (KCK-316, UC_PAG_1): il Control arriva dal
            // provider, i metadati opzionali dalla schermata chiamante.
@@ -191,83 +350,31 @@ class AppRouter {
                );
              },
            ),
-           // Voto MVP di una partita conclusa (KCK-319, UC_MVP_1).
+           // Dettaglio RSVP UI_PAR_4: resta fuori dalla shell. Il builder
+           // conserva i controlli su payload, ID e corrispondenza della partita.
            GoRoute(
-             path: '/partite/:id/voto-mvp',
-             builder: (BuildContext context, GoRouterState state) =>
-                 FormVotoMVP(partitaId: state.pathParameters['id']!),
-           ),
-           // Riepilogo UI_PAR_3: riceve in extra i valori e il risultato
-           // calcolato dal Control prima della conferma della partita.
-           GoRoute(
-             path: '/partite/nuova/riepilogo',
+             path: '/partite/:id',
              builder: (BuildContext context, GoRouterState state) {
-               final dati = _datiRiepilogoPartita(state.extra);
-               if (dati == null) {
+               final dati = _datiDettaglioRsvp(state.extra);
+               final String? partitaId = state.pathParameters['id'];
+               if (dati == null ||
+                   partitaId == null ||
+                   partitaId.trim().isEmpty ||
+                   partitaId != dati.partita.id) {
                  return _schermataErroreArgomenti(
-                   'I dati del riepilogo non sono disponibili. '
-                   'Torna al modulo e riprova.',
+                   'I dati del dettaglio partita non sono disponibili. '
+                   'Torna alla partita e riprova.',
+                   titolo: 'Dettaglio partita',
                  );
                }
-               return DettaglioPartita(
-                 gestionePartitaControl: dati.gestionePartitaControl,
-                 dataOra: dati.dataOra,
+               return DettaglioPartita.rsvp(
+                 partita: dati.partita,
                  campo: dati.campo,
-                 tipologia: dati.tipologia,
-                 numPartecipantiRichiesti: dati.numPartecipantiRichiesti,
-                 privacy: dati.privacy,
-                 giocatoreId: dati.giocatoreId,
                  tariffaOraria: dati.tariffaOraria,
                  quotaIndividuale: dati.quotaIndividuale,
-                 legaId: dati.legaId,
                  nomeLega: dati.nomeLega,
                );
              },
-           ),
-           // Creazione UI_PAR_2: il chiamante passa in extra il Control, la
-           // lista dei Campi già caricata e l'eventuale Lega preselezionata.
-           GoRoute(
-             path: '/partite/nuova',
-             builder: (BuildContext context, GoRouterState state) {
-               final dati = _datiNuovaPartita(state.extra);
-               if (dati == null) {
-                 return _schermataErroreArgomenti(
-                   'Per creare una partita servono il Control e la lista '
-                   'dei campi. Torna indietro e riapri il modulo.',
-                 );
-               }
-               final String? giocatoreId = ProviderScope.containerOf(
-                 context,
-                 listen: false,
-               ).read(autenticazioneControlProvider).idAccountAutenticato;
-               return FormCreazionePartita(
-                 gestionePartitaControl: dati.gestionePartitaControl,
-                 campi: dati.campi,
-                 giocatoreId: giocatoreId,
-                 legaId: dati.legaId,
-                 nomeLega: dati.nomeLega,
-               );
-             },
-           ),
-           // Sezione Leghe (KCK-249, NP_GIO_2): VistaLeghe -> FormLega ->
-           // DashboardLega. `/leghe/nuova` sta prima di `/leghe/:id`, cosi'
-           // "nuova" non e' letto come id di una lega.
-           GoRoute(
-             path: '/leghe',
-             builder: (BuildContext context, GoRouterState state) =>
-                 const VistaLeghe(),
-           ),
-           GoRoute(
-             path: '/leghe/nuova',
-             builder: (BuildContext context, GoRouterState state) =>
-                 const FormLega(),
-           ),
-           // Adesione con codice (KCK-312, UI_LEG_4): come `/leghe/nuova`
-           // sta prima di `/leghe/:id`.
-           GoRoute(
-             path: '/leghe/unisciti',
-             builder: (BuildContext context, GoRouterState state) =>
-                 const FormAdesioneLega(),
            ),
            // Adesione dal link d'invito (KCK-312): il link condiviso da
            // GestioneLegaControl e' `<indirizzoBaseInvito>#/lega/invito/
@@ -280,26 +387,6 @@ class AppRouter {
                    linkInvito: '$indirizzoBaseInvito#${state.uri}',
                    codiceDaLink: state.pathParameters['codice'],
                  ),
-           ),
-           GoRoute(
-             path: '/leghe/:id',
-             builder: (BuildContext context, GoRouterState state) =>
-                 DashboardLega(
-                   idLega: state.pathParameters['id']!,
-                   lega: state.extra is Lega ? state.extra! as Lega : null,
-                 ),
-           ),
-           // Modifica: la apre la DashboardLega (KCK-216) solo agli
-           // amministratori (D13), passando la lega in `extra`. Senza la lega
-           // non si puo' precompilare il modulo: si torna alla dashboard.
-           GoRoute(
-             path: '/leghe/:id/modifica',
-             redirect: (BuildContext context, GoRouterState state) =>
-                 state.extra is Lega
-                 ? null
-                 : '/leghe/${state.pathParameters['id']}',
-             builder: (BuildContext context, GoRouterState state) =>
-                 FormLega(lega: state.extra! as Lega),
            ),
          ],
        );
@@ -393,10 +480,55 @@ class AppRouter {
     );
   }
 
+  /// Valida l'entity Partita e i metadati necessari al dettaglio RSVP.
+  static ({
+    Partita partita,
+    Campo campo,
+    double tariffaOraria,
+    double quotaIndividuale,
+    String? nomeLega,
+  })?
+  _datiDettaglioRsvp(Object? extra) {
+    if (extra is! Map) return null;
+    final Object? partita = extra['partita'];
+    final Object? campo = extra['campo'];
+    final Object? tariffaOraria = extra['tariffaOraria'];
+    final Object? quotaIndividuale = extra['quotaIndividuale'];
+    final Object? nomeLega = extra['nomeLega'];
+    if (partita is! Partita ||
+        partita.id.trim().isEmpty ||
+        partita.giocatoreId.trim().isEmpty ||
+        partita.tipologia.trim().isEmpty ||
+        partita.numPartecipantiRichiesti <= 0 ||
+        !StatoPartita.valori.contains(partita.stato) ||
+        campo is! Campo ||
+        campo.id.trim().isEmpty ||
+        tariffaOraria is! double ||
+        !tariffaOraria.isFinite ||
+        tariffaOraria < 0 ||
+        quotaIndividuale is! double ||
+        !quotaIndividuale.isFinite ||
+        quotaIndividuale < 0 ||
+        (nomeLega != null && nomeLega is! String)) {
+      return null;
+    }
+    final String? nomeLegaValidato = nomeLega is String ? nomeLega : null;
+    return (
+      partita: partita,
+      campo: campo,
+      tariffaOraria: tariffaOraria,
+      quotaIndividuale: quotaIndividuale,
+      nomeLega: nomeLegaValidato,
+    );
+  }
+
   /// Spiega perché una rotta del flusso non può essere aperta senza payload.
-  static Widget _schermataErroreArgomenti(String messaggio) {
+  static Widget _schermataErroreArgomenti(
+    String messaggio, {
+    String titolo = 'Creazione partita',
+  }) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Creazione partita')),
+      appBar: AppBar(title: Text(titolo)),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),

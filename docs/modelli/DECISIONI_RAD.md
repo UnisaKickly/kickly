@@ -32,7 +32,8 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
 
 * **Problema:** Il RAD prevede la Boundary Dashboard (tabella degli oggetti 3.4.4.1.1: "permette l'accesso alle proprie partite e alle partite pubbliche disponibili") ma non indica quale Control le fornisce l'elenco.
 * **Decisione:** Lo fornisce GestionePartitaControl con metodi di sola consultazione (le mie partite; partite pubbliche con posti liberi), usando PartitaRepository e PartecipazioneRepository. Le statistiche della Player Card vengono dal Control di RF_POS_2. Nessuna classe nuova; RAD invariato.
-* **Ticket coinvolti:** KCK-264, KCK-235, KCK-203, KCK-209
+  * **Metodi (KCK-367):** `visualizzaMiePartite(idGiocatore)` (organizzate e con presenza confermata, tutti gli stati) e `visualizzaPartitePubbliche()` (pubbliche, Aperta, non ancora iniziate). Per aprire DettaglioPartita da un elenco serve anche `visualizzaDettaglioPartita(partitaId)`, che rilegge la partita e legge Prenotazione (`PrenotazioneRepository.findByPartita`) e Campo (`GestioneCampiControl.visualizzaCampi`, dipendenza ammessa Partite -> Strutture di C16): restituisce partita, campo, tariffa oraria concordata e quota individuale assegnate dal database (D26). Nessuna classe e nessun metodo di repository nuovi; RAD invariato.
+* **Ticket coinvolti:** KCK-264, KCK-235, KCK-203, KCK-209, KCK-367
 
 ---
 
@@ -237,9 +238,10 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
   * **Campo (C16):** PrenotazioneControl e GestionePartitaControl chiedono disponibilita' e tariffa a GestioneCampiControl (dipendenza ammessa Partite -> Strutture), che usa `CampoRepository` con i metodi di D22. `component.puml` non cambia.
     * Elenco dei campi (UC_PAR_1 passo 2, decisione dei PM su KCK-340): D22 non prevedeva un modo per elencarli e l'Organizzatore deve sceglierne uno. Si aggiungono `CampoRepository.findAll()` (tutti i campi, per nome; la policy RLS `campo_select_authenticated` lo consente gia', nessuna migration) e `GestioneCampiControl.visualizzaCampi()`, che la GUI di creazione partita usa per caricare la lista passata a `FormCreazionePartita`.
     * Quota del Giocatore per la partita (UC_PAG_1 passo 1, decisione dei PM): D22/seq_pagamento_quota partono da una quota gia' nota, ma la GUI della partita deve ricavarne l'id. Si aggiungono `QuotaRepository.findByGiocatoreEPartita()` (join sulla partecipazione, solo lettura; la RLS `quota_select_own` lo consente gia', nessuna migration) e `GestioneTransazioniControl.leggiQuotaGiocatore()`, usato per aprire `/pagamento/:quotaId/:partitaId`.
+  * **Voto MVP in UI_PAR_4 (decisione dei PM su KCK-320):** si aggiunge il metodo di sola lettura `GestionePartecipazioneControl.haPartecipazioneConfermata(partitaId, giocatoreId)` per verificare se l'utente autenticato ha una Partecipazione con risposta `confermata` alla partita. In DettaglioPartita il comando «Vota l'MVP» e' disponibile solo se la partita e' `Conclusa` e il metodo conferma la partecipazione.
   * **Notifiche (C20):** alla conferma NotificaControl notifica tutti i Giocatori con Partecipazione `confermata` e il Gestore del Campo (estende C7).
   * **GatewayPagamenti (C21):** e' un'interfaccia del livello Data con `richiediPagamento()` e `disponiAccredito()`, piu' `disponiRimborso(partitaId): EsitoRimborso` (quote rimborsate e totale) per il rimborso di RF_PAG_3, aggiunto con KCK-323 e chiamato da `GestioneTransazioniControl.rimborsaQuote()`; `completaPagamento()` lo fa il Giocatore sulla pagina del fornitore e non e' un metodo.
-* **Ticket coinvolti:** KCK-214 (pagamento e conferma); KCK-235 (creazione partita); KCK-197 (annullamento); KCK-224, KCK-243 (notifiche); KCK-211 (repository C); KCK-340 (elenco dei campi); KCK-362 (quota del Giocatore per la partita)
+* **Ticket coinvolti:** KCK-214 (pagamento e conferma); KCK-235 (creazione partita); KCK-197 (annullamento); KCK-224, KCK-243 (notifiche); KCK-211 (repository C); KCK-320 (voto MVP da UI_PAR_4); KCK-340 (elenco dei campi); KCK-362 (quota del Giocatore per la partita)
 
 ---
 

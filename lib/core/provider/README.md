@@ -12,6 +12,8 @@ autenticato per FormLega e VistaLeghe, KCK-249),
 `gestione_partita_provider.dart` (GestionePartitaControl, iniettato in
 GestioneLegaControl per la DashboardLega, e GestioneCampiControl per
 l'elenco dei campi, KCK-340),
+`gestione_partecipazione_provider.dart` (GestionePartecipazioneControl per
+la gestione RSVP e la consultazione delle partecipazioni confermate, RF_PAR_2),
 `gestione_transazioni_provider.dart` (GestioneTransazioniControl per
 InterfacciaPagamento, KCK-316), `voto_mvp_provider.dart` (VotoMVPControl per FormVotoMVP, KCK-319). Gli altri
 provider li aggiungono i ticket dei casi d'uso.
