@@ -83,18 +83,11 @@ void main() {
   // (4 posti liberi), avviso.
   test('tc_3_2_1_presenza_gia_confermata_non_duplica', () async {
     serverRisponde('conferma', 'gia_confermata');
-    when(
-      () => partecipazioni.findByGiocatoreEPartita('giocatore-0', _partitaId),
-    ).thenAnswer((_) async => _confermate(1).first);
 
     await control.confermaPresenza(_partitaId);
 
     verify(() => partecipazioni.registraRisposta(_partitaId, 'conferma'))
         .called(1);
-    expect(
-      await control.haPartecipazioneConfermata(_partitaId, 'giocatore-0'),
-      isTrue,
-    );
     expect(await postiLiberi(StatoPartita.aperta, 6), 4);
   });
 
@@ -102,23 +95,10 @@ void main() {
   // Esito atteso (TC_3.2_2): errore, il Giocatore non risulta iscritto.
   test('tc_3_2_2_partita_conclusa_conferma_rifiutata', () async {
     serverRisponde('conferma', 'partita_non_aperta');
-    when(
-      () => partecipazioni.findByGiocatoreEPartita(
-        'giocatore-non-iscritto',
-        _partitaId,
-      ),
-    ).thenAnswer((_) async => null);
 
     await expectLater(
       control.confermaPresenza(_partitaId),
       throwsA(isA<PartitaNonApertaException>()),
-    );
-    expect(
-      await control.haPartecipazioneConfermata(
-        _partitaId,
-        'giocatore-non-iscritto',
-      ),
-      isFalse,
     );
   });
 

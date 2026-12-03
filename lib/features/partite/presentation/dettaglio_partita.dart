@@ -262,7 +262,8 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     }
   }
 
-  /// Invia la conferma o il ritiro al Control e conserva i messaggi specifici.
+  /// Invia la conferma o il ritiro, conservando gli errori specifici e
+  /// mostrando un messaggio generico per quelli imprevisti.
   Future<void> _inviaRisposta({required bool conferma}) async {
     if (_invioRsvpInCorso) return;
 
@@ -296,6 +297,8 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       _mostraErroreRsvp(errore.message);
     } on AppException catch (errore) {
       _mostraErroreRsvp(errore.message);
+    } on Object {
+      _mostraErroreRsvp(AppException.unexpected().message);
     } finally {
       if (mounted) {
         setState(() {
