@@ -191,6 +191,16 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       _annullataInQuestaSchermata ||
       widget.partita?.stato == StatoPartita.annullata;
 
+  /// Vero se la partita accetta ancora risposte RSVP: solo da Aperta o
+  /// Completa (il server rifiuta le altre con "La partita non accetta piu'
+  /// risposte"); cosi' i pulsanti non restano attivi su una partita
+  /// Confermata, Conclusa o Annullata.
+  bool get _accettaRisposte {
+    final String? stato = widget.partita?.stato;
+    return !_partitaAnnullata &&
+        (stato == StatoPartita.aperta || stato == StatoPartita.completa);
+  }
+
   @override
   /// Avvia le letture RSVP e le azioni disponibili solo nella modalità dettaglio.
   void initState() {
@@ -358,6 +368,30 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     }
   }
 
+  /// Spiega all'Organizzatore perche' manca "Annulla partita" quando il solo
+  /// motivo e' il tempo limite (D5): il messaggio e' quello del Control, che
+  /// resta l'unico a conoscere la regola delle 24 ore. Per gli altri casi
+  /// (non organizzatore, stato non annullabile, gia' annullata) non si mostra
+  /// niente: il comando non e' pertinente.
+  String? _motivoAnnullamentoNegato(
+    GestionePartitaControl control,
+    String? idGiocatore,
+  ) {
+    if (_partitaAnnullata ||
+        idGiocatore == null ||
+        widget.partita!.giocatoreId != idGiocatore) {
+      return null;
+    }
+    try {
+      control.verificaAnnullamento(widget.partita!, idGiocatore);
+      return null;
+    } on TempoLimiteAnnullamentoScadutoException catch (errore) {
+      return errore.message;
+    } on AppException {
+      return null;
+    }
+  }
+
   /// Chiede conferma prima dell'annullamento, che non si puo' annullare.
   /// Restituisce true solo se l'utente preme "Annulla partita".
   Future<bool> _confermaAnnullamento() async {
@@ -509,10 +543,13 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       'novembre',
       'dicembre',
     ];
-    final String ora = dataOra.hour.toString().padLeft(2, '0');
-    final String minuti = dataOra.minute.toString().padLeft(2, '0');
-    return '${giorni[dataOra.weekday - 1]} ${dataOra.day} '
-        '${mesi[dataOra.month - 1]} · $ora:$minuti';
+    // La data arriva dal database in UTC: si mostra nell'ora locale, la stessa
+    // delle liste (altrimenti il dettaglio sarebbe sfasato di 1-2 ore).
+    final DateTime locale = dataOra.toLocal();
+    final String ora = locale.hour.toString().padLeft(2, '0');
+    final String minuti = locale.minute.toString().padLeft(2, '0');
+    return '${giorni[locale.weekday - 1]} ${locale.day} '
+        '${mesi[locale.month - 1]} · $ora:$minuti';
   }
 
   /// Rende leggibile la tipologia nel formato mostrato da UI_PAR_3.
@@ -696,7 +733,11 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     );
     final String? idGiocatore = ref.watch(idGiocatoreAutenticatoProvider)();
     final bool rsvpDisattivato =
-        _invioRsvpInCorso || _annullamentoInCorso || _partitaAnnullata;
+        _invioRsvpInCorso || _annullamentoInCorso || !_accettaRisposte;
+    final String? motivoAnnullamentoNegato = _motivoAnnullamentoNegato(
+      gestionePartitaControl,
+      idGiocatore,
+    );
 
     return Scaffold(
       appBar: AppBar(title: const Text('Dettaglio partita')),
@@ -766,6 +807,18 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                       : const Text('Annulla partita'),
                 ),
               ),
+            if (motivoAnnullamentoNegato != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  motivoAnnullamentoNegato,
+                  key: const Key('dettaglio_partita_annullamento_negato'),
+                  style: const TextStyle(
+                    color: ColoriKickly.testoSecondario,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
             if (_esitoAnnullamento != null)
               _messaggioConfermaRsvp(
                 _esitoAnnullamento!,
@@ -780,7 +833,13 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                 ),
               ),
             const SizedBox(height: 12),
+            // La chiave tiene la card (e il suo StreamBuilder, che ascolta
+            // uno stream a singola sottoscrizione) alla stessa posizione anche
+            // quando sopra compaiono o spariscono banner: ListView abbina i
+            // figli per posizione e senza chiave la card verrebbe ricreata,
+            // con l'errore "Stream has already been listened to".
             Card(
+              key: const ValueKey('dettaglio_partita_squadra'),
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: StreamBuilder<int>(
@@ -869,6 +928,16 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                 ),
               ),
             ),
+            if (!_accettaRisposte && !_partitaAnnullata)
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: Text(
+                  "Le risposte sono chiuse: la partita non accetta piu' "
+                  'conferme o ritiri.',
+                  key: Key('dettaglio_partita_risposte_chiuse'),
+                  style: TextStyle(color: ColoriKickly.testoSecondario),
+                ),
+              ),
             _buildPulsanteVotaMvp(context),
             _buildPulsantePagaQuota(context),
             if (_erroreRsvp != null) _messaggioErroreRsvp(_erroreRsvp!),

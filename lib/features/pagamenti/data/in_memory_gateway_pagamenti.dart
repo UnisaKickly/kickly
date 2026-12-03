@@ -37,6 +37,16 @@ class InMemoryGatewayPagamenti implements GatewayPagamenti {
     richiesteAccredito.add(prenotazioneId);
   }
 
+  /// Numero di richieste di collegamento dell'account fatte dal Gestore.
+  int richiesteCollegamentoAccount = 0;
+
+  @override
+  /// Registra la richiesta e restituisce un URL fittizio, senza servizi esterni.
+  Future<String> avviaCollegamentoAccount() async {
+    richiesteCollegamentoAccount++;
+    return 'https://onboarding.invalid/gestore';
+  }
+
   @override
   /// Registra la richiesta di rimborso e restituisce [esitoRimborso], senza
   /// servizi esterni.

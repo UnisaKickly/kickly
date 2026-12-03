@@ -69,6 +69,31 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
   String? _erroreGenerale;
   SlotNonDisponibileException? _erroreSlot;
 
+  /// Orari liberi del campo e del giorno scelti (UC_PAR_1 passo 2: il form
+  /// "mostra disponibilita'"); null finche' non c'e' un campo.
+  Future<List<DateTime>>? _slotLiberi;
+
+  /// Giorno a cui si riferiscono gli orari liberi mostrati: quello scelto,
+  /// oppure oggi finche' l'utente non ne sceglie uno.
+  DateTime get _giornoDisponibilita {
+    final DateTime? scelto = _giorno;
+    if (scelto != null) return scelto;
+    final DateTime adesso = DateTime.now();
+    return DateTime(adesso.year, adesso.month, adesso.day);
+  }
+
+  /// Rilegge dal Control gli orari liberi del campo e del giorno correnti.
+  /// Va chiamato quando cambiano campo o giorno e dopo uno slot occupato.
+  void _aggiornaSlotLiberi() {
+    final Campo? campo = _campo;
+    _slotLiberi = campo == null
+        ? null
+        : widget.gestionePartitaControl.visualizzaSlotLiberi(
+            campo.id,
+            _giornoDisponibilita,
+          );
+  }
+
   /// Combina giorno e orario solo quando entrambi sono stati scelti.
   DateTime? get _dataOra {
     final DateTime? giorno = _giorno;
@@ -138,7 +163,10 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     } on ParametriPartitaNonValidiException catch (errore) {
       _mostraErrore(() => _assegnaErroreCampo(errore.campo, errore.message));
     } on SlotNonDisponibileException catch (errore) {
-      _mostraErrore(() => _erroreSlot = errore);
+      _mostraErrore(() {
+        _erroreSlot = errore;
+        _aggiornaSlotLiberi();
+      });
     } on AppException catch (errore) {
       _mostraErrore(() => _erroreGenerale = errore.message);
     } finally {
@@ -196,6 +224,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     setState(() {
       _giorno = DateTime(scelto.year, scelto.month, scelto.day);
       _pulisciErroriCampo();
+      _aggiornaSlotLiberi();
     });
   }
 
@@ -315,6 +344,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                   _etichetta('CENTRO SPORTIVO', testo),
                   _selezioneCampo(),
                   if (_erroreCampo != null) _testoErrore(_erroreCampo!),
+                  if (_campo != null) _orariLiberi(testo),
                   const SizedBox(height: 16),
                   _etichetta('PARTECIPANTI RICHIESTI', testo),
                   _selezionePartecipanti(),
@@ -442,6 +472,17 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                 : (bool selezionata) {
                     setState(() {
                       _tipologia = selezionata ? tipologia : null;
+                      if (selezionata) {
+                        // Il numero passa al minimo della tipologia (D7: 2n,
+                        // es. 14 per il 7vs7): altrimenti resterebbe 10 e il
+                        // form darebbe subito errore. Con "-" e "+" si puo'
+                        // poi aggiustare.
+                        _numPartecipantiRichiesti =
+                            widget.gestionePartitaControl.numMinimoPartecipanti(
+                              tipologia,
+                            ) ??
+                            _numPartecipantiRichiesti;
+                      }
                       _pulisciErroriCampo();
                     });
                   },
@@ -540,6 +581,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                   setState(() {
                     _campo = campo;
                     _pulisciErroriCampo();
+                    _aggiornaSlotLiberi();
                   });
                 },
         ),
@@ -607,17 +649,32 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     );
   }
 
-  /// Imposta la privacy pubblica o privata tramite la checkbox del mock-up.
+  /// Imposta la privacy tramite la checkbox "Partita privata" del mock-up
+  /// UI_PAR_2. L'etichetta resta sempre la stessa (cambia solo la spiegazione
+  /// sotto), cosi' non si scambia il nome della scelta con il suo stato.
+  ///
+  /// Una partita di lega e' sempre privata (visibile ai soli membri): il
+  /// database vieta "pubblica" con una lega (D24), quindi la casella resta
+  /// spuntata e non modificabile.
   Widget _selezionePrivacy(TextTheme testo) {
-    final bool privata = _privacy == PrivacyPartita.privata;
+    final bool inLega = widget.legaId != null;
+    final bool privata = inLega || _privacy == PrivacyPartita.privata;
+    final String spiegazione = inLega
+        ? 'Le partite di una lega sono visibili solo ai suoi membri.'
+        : privata
+        ? 'Accesso consentito solo su invito diretto. '
+              'I posti liberi non compaiono nella bacheca pubblica.'
+        : 'Visibile a tutti nella bacheca pubblica: chiunque puo\' '
+              'unirsi finche\' ci sono posti.';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Checkbox(
+          key: const Key('form_creazione_partita_privata'),
           value: privata,
           activeColor: ColoriKickly.accento,
           checkColor: Colors.black,
-          onChanged: _caricamento
+          onChanged: _caricamento || inLega
               ? null
               : (bool? selezionata) {
                   setState(() {
@@ -634,25 +691,128 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  privata ? 'Partita privata' : 'Partita pubblica',
+                  'Partita privata',
                   style: testo.titleSmall?.copyWith(
                     color: ColoriKickly.testo,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  privata
-                      ? 'Accesso consentito solo su invito diretto. '
-                            'I posti liberi non compaiono nella bacheca pubblica.'
-                      : 'La partita sarà visibile nella bacheca pubblica.',
-                  style: testo.bodySmall,
-                ),
+                Text(spiegazione, style: testo.bodySmall),
               ],
             ),
           ),
         ),
       ],
+    );
+  }
+
+  /// Mostra gli orari liberi del campo scelto nel giorno scelto (oggi finche'
+  /// non se ne sceglie uno): toccandone uno si imposta l'orario di inizio.
+  /// Gli orari occupati o fuori dagli orari del campo non compaiono; la
+  /// verifica definitiva resta quella di "Crea partita" (UC_PAR_1 passo 2).
+  Widget _orariLiberi(TextTheme testo) {
+    final DateTime giorno = _giornoDisponibilita;
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        key: const Key('form_creazione_partita_orari_liberi'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _etichetta(
+            'ORARI LIBERI · ${_formattaGiorno(giorno).toUpperCase()}',
+            testo,
+          ),
+          FutureBuilder<List<DateTime>>(
+            key: ValueKey('${_campo!.id}|$giorno'),
+            future: _slotLiberi,
+            builder: (BuildContext context, AsyncSnapshot<List<DateTime>> snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                );
+              }
+              if (snap.hasError) {
+                final Object errore = snap.error!;
+                return Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        errore is AppException
+                            ? errore.message
+                            : AppException.unexpected().message,
+                        style: const TextStyle(color: ColoriKickly.errore),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(_aggiornaSlotLiberi),
+                      child: const Text('Riprova'),
+                    ),
+                  ],
+                );
+              }
+              final List<DateTime> orari = snap.data ?? const <DateTime>[];
+              if (orari.isEmpty) {
+                return Text(
+                  'Nessun orario libero in questo giorno per il campo scelto. '
+                  'Prova un altro giorno o un altro campo.',
+                  key: const Key('form_creazione_partita_nessun_orario'),
+                  style: testo.bodySmall?.copyWith(
+                    color: ColoriKickly.testoSecondario,
+                  ),
+                );
+              }
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final DateTime orario in orari)
+                    ChoiceChip(
+                      label: Text(
+                        TimeOfDay.fromDateTime(orario).format(context),
+                      ),
+                      selected:
+                          _ora != null &&
+                          _giorno != null &&
+                          _ora == TimeOfDay.fromDateTime(orario),
+                      showCheckmark: false,
+                      backgroundColor: ColoriKickly.card,
+                      selectedColor: ColoriKickly.accento,
+                      shape: const StadiumBorder(
+                        side: BorderSide(color: ColoriKickly.bordo),
+                      ),
+                      labelStyle: TextStyle(
+                        color:
+                            _ora != null &&
+                                _giorno != null &&
+                                _ora == TimeOfDay.fromDateTime(orario)
+                            ? Colors.black
+                            : ColoriKickly.testo,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      onSelected: _caricamento
+                          ? null
+                          : (bool _) => setState(() {
+                              _giorno = DateTime(
+                                orario.year,
+                                orario.month,
+                                orario.day,
+                              );
+                              _ora = TimeOfDay.fromDateTime(orario);
+                              _pulisciErroriCampo();
+                            }),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 

@@ -23,11 +23,14 @@ import '../../features/partite/presentation/dashboard.dart';
 import '../../features/partite/presentation/dettaglio_partita.dart';
 import '../../features/partite/presentation/form_creazione_partita.dart';
 import '../../features/strutture/domain/campo.dart';
+import '../../features/strutture/presentation/dashboard_gestore.dart';
+import '../../features/utenza/domain/account.dart';
 import '../../features/utenza/domain/registrazione_control.dart';
 import '../../features/utenza/presentation/form_onboarding.dart';
 import '../../features/utenza/presentation/form_player_card.dart';
 import '../../features/utenza/presentation/impostazioni_account.dart';
 import '../../features/voto_notifiche/presentation/form_voto_mvp.dart';
+import 'shell_navigazione_gestore.dart';
 import 'shell_navigazione_principale.dart';
 import '../provider/autenticazione_provider.dart';
 import '../provider/gestione_transazioni_provider.dart';
@@ -95,6 +98,9 @@ class AppRouter {
                state.matchedLocation.startsWith('/partite/') ||
                state.matchedLocation.startsWith('/leghe') ||
                state.matchedLocation.startsWith('/pagamento/') ||
+               // Dashboard del Gestore del Campo (NP_GES): solo per chi e'
+               // autenticato; il ruolo si controlla piu' sotto.
+               state.matchedLocation.startsWith('/gestore') ||
                // Link d'invito (KCK-312): per unirsi serve un Giocatore
                // autenticato; senza sessione si torna all'inizio.
                state.matchedLocation.startsWith('/lega/invito/');
@@ -117,6 +123,7 @@ class AppRouter {
                registrazioneControl != null &&
                (nellIngressoPubblico ||
                    state.matchedLocation == '/dashboard' ||
+                   state.matchedLocation.startsWith('/gestore') ||
                    nelFlussoOnboarding)) {
              return _destinazioneOnboarding(
                state.matchedLocation,
@@ -323,6 +330,74 @@ class AppRouter {
                  routes: [
                    GoRoute(
                      path: '/impostazioni-account',
+                     builder: (BuildContext context, GoRouterState state) =>
+                         const ImpostazioniAccount(),
+                   ),
+                 ],
+               ),
+             ],
+           ),
+           // Shell del Gestore del Campo (NP_GES, UI_GES_1..4). Il modulo del
+           // campo usa il Navigator radice per coprire la barra inferiore.
+           StatefulShellRoute.indexedStack(
+             builder: (
+               BuildContext context,
+               GoRouterState state,
+               StatefulNavigationShell navigationShell,
+             ) => ShellNavigazioneGestore(navigationShell: navigationShell),
+             branches: [
+               StatefulShellBranch(
+                 routes: [
+                   GoRoute(
+                     path: '/gestore',
+                     builder: (BuildContext context, GoRouterState state) =>
+                         const DashboardGestore.home(),
+                   ),
+                 ],
+               ),
+               StatefulShellBranch(
+                 routes: [
+                   GoRoute(
+                     path: '/gestore/campi',
+                     builder: (BuildContext context, GoRouterState state) =>
+                         const DashboardGestore.campi(),
+                     routes: [
+                       // La rotta statica precede `:id`.
+                       GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
+                         path: 'nuovo',
+                         builder: (BuildContext context, GoRouterState state) =>
+                             const DashboardGestore.campo(),
+                       ),
+                       GoRoute(
+                         parentNavigatorKey: _rootNavigatorKey,
+                         path: ':id',
+                         redirect: (
+                           BuildContext context,
+                           GoRouterState state,
+                         ) => state.extra is Campo ? null : '/gestore/campi',
+                         builder: (BuildContext context, GoRouterState state) =>
+                             DashboardGestore.campo(
+                               campo: state.extra! as Campo,
+                             ),
+                       ),
+                     ],
+                   ),
+                 ],
+               ),
+               StatefulShellBranch(
+                 routes: [
+                   GoRoute(
+                     path: '/gestore/accrediti',
+                     builder: (BuildContext context, GoRouterState state) =>
+                         const DashboardGestore.accrediti(),
+                   ),
+                 ],
+               ),
+               StatefulShellBranch(
+                 routes: [
+                   GoRoute(
+                     path: '/gestore/profilo',
                      builder: (BuildContext context, GoRouterState state) =>
                          const ImpostazioniAccount(),
                    ),
@@ -582,8 +657,26 @@ class AppRouter {
     final String destinazione = switch (passo) {
       PassoOnboarding.sceltaRuolo => '/onboarding',
       PassoOnboarding.playerCard => '/player-card',
-      PassoOnboarding.nessuno => '/dashboard',
+      PassoOnboarding.nessuno => await _homeDelRuolo(control),
     };
+    // Le schermate del Gestore sono tutte valide per un Gestore.
+    if (destinazione == '/gestore' && rottaCorrente.startsWith('/gestore')) {
+      return null;
+    }
     return rottaCorrente == destinazione ? null : destinazione;
+  }
+
+  /// Home di chi ha finito l'onboarding: `/gestore` per il Gestore del
+  /// Campo, `/dashboard` per il Giocatore. Se il ruolo non si legge si usa
+  /// la dashboard del Giocatore, come prima dell'introduzione del Gestore.
+  static Future<String> _homeDelRuolo(RegistrazioneControl control) async {
+    try {
+      final Account? account = await control.accountAutenticato();
+      return account?.ruoloAccount == RuoloAccount.gestoreCampo
+          ? '/gestore'
+          : '/dashboard';
+    } on Object {
+      return '/dashboard';
+    }
   }
 }

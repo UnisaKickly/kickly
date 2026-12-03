@@ -1,0 +1,1012 @@
+// Boundary DashboardGestore della tabella degli oggetti del RAD (§3.4.4.1.1,
+// sezione Pagamenti): "permette di configurare campi, tariffe e disponibilita'
+// e consultare prenotazione e accrediti" (RF_ACC_1, RF_PAG_2).
+//
+// Una sola classe per le quattro schermate del percorso NP_GES, come
+// Dashboard per le sezioni del Giocatore: Home (UI_GES_2), elenco dei campi
+// (UI_GES_1), modulo del campo (UI_GES_3), Prenotazioni e accrediti
+// (UI_GES_4). La barra di navigazione la fornisce ShellNavigazioneGestore.
+//
+// Ordine delle chiamate (non c'e' un sequence diagram per il Gestore):
+// - Home: DashboardGestore -> RegistrazioneControl.accountAutenticato (nome e
+//   account di pagamento), GestioneCampiControl.visualizzaCampiGestore e
+//   GestioneTransazioniControl.riepilogoAccrediti;
+// - "Collega account": DashboardGestore ->
+//   GestioneTransazioniControl.avviaCollegamentoAccount -> GatewayPagamenti
+//   (Edge Function `pagamenti`, azione onboarding_gestore) -> URL aperto in
+//   un browser;
+// - modulo del campo: DashboardGestore -> GestioneCampiControl.salvaCampo ->
+//   CampoRepository.createCampo / updateCampo.
+// La GUI chiama solo i Control tramite i provider di lib/core/provider (DG9) e
+// non vede mai chiavi, IBAN o dati di carta (RNF_IN_1).
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../../core/errors/app_exception.dart';
+import '../../../core/provider/autenticazione_provider.dart';
+import '../../../core/provider/gestione_partita_provider.dart';
+import '../../../core/provider/gestione_transazioni_provider.dart';
+import '../../../core/provider/registrazione_provider.dart';
+import '../../../core/theme/tema_kickly.dart';
+import '../../pagamenti/domain/transazione.dart';
+import '../../utenza/domain/account.dart';
+import '../../utenza/domain/gestore_campo.dart';
+import '../domain/campo.dart';
+import '../domain/gestione_campi_control.dart';
+
+/// Sezione della DashboardGestore mostrata dalla shell del Gestore.
+enum _Sezione { home, campi, accrediti, campo }
+
+/// Schermate del Gestore del Campo: Home, campi, accrediti e modulo campo.
+class DashboardGestore extends StatelessWidget {
+  /// Home del Gestore (UI_GES_2): campi attivi, accrediti, ultimi movimenti e
+  /// collegamento dell'account di pagamento.
+  const DashboardGestore.home({super.key})
+    : _sezione = _Sezione.home,
+      campo = null;
+
+  /// Elenco dei campi della struttura (UI_GES_1) con "Aggiungi un campo".
+  const DashboardGestore.campi({super.key})
+    : _sezione = _Sezione.campi,
+      campo = null;
+
+  /// Prenotazioni e accrediti (UI_GES_4): totali e movimenti.
+  const DashboardGestore.accrediti({super.key})
+    : _sezione = _Sezione.accrediti,
+      campo = null;
+
+  /// Modulo di un campo (UI_GES_3): nuovo se [campo] e' null, altrimenti
+  /// modifica di quello indicato.
+  const DashboardGestore.campo({this.campo, super.key})
+    : _sezione = _Sezione.campo;
+
+  final _Sezione _sezione;
+
+  /// Campo da modificare nel modulo; null per un campo nuovo o per le altre
+  /// sezioni.
+  final Campo? campo;
+
+  @override
+  /// Sceglie la schermata in base alla sezione.
+  Widget build(BuildContext context) {
+    return switch (_sezione) {
+      _Sezione.home => const _Home(),
+      _Sezione.campi => const _ElencoCampi(),
+      _Sezione.accrediti => const _Accrediti(),
+      _Sezione.campo => _ModuloCampo(campo: campo),
+    };
+  }
+}
+
+/// Importo in euro con notazione italiana.
+String _euro(double importo) =>
+    '€ ${importo.toStringAsFixed(2).replaceAll('.', ',')}';
+
+/// Nomi dei giorni, nell'ordine di `DateTime.weekday` (lun = 1 ... dom = 7).
+const List<String> _nomiGiorni = [
+  'Lunedì',
+  'Martedì',
+  'Mercoledì',
+  'Giovedì',
+  'Venerdì',
+  'Sabato',
+  'Domenica',
+];
+
+/// Minuti dalla mezzanotte come "HH:MM".
+String _hhmm(int minuti) =>
+    '${(minuti ~/ 60).toString().padLeft(2, '0')}:'
+    '${(minuti % 60).toString().padLeft(2, '0')}';
+
+/// Descrizione leggibile degli orari di un campo, es. "Lunedì – Domenica,
+/// 09:00 – 23:00"; il testo grezzo se non e' interpretabile.
+String _descriviOrari(GestioneCampiControl control, Campo campo) {
+  final orari = control.interpretaOrariDisponibilita(campo.orariDisponibilita);
+  if (orari == null) return campo.orariDisponibilita;
+  final giorni = orari.giornoInizio == orari.giornoFine
+      ? _nomiGiorni[orari.giornoInizio - 1]
+      : '${_nomiGiorni[orari.giornoInizio - 1]} – '
+            '${_nomiGiorni[orari.giornoFine - 1]}';
+  return '$giorni, ${_hhmm(orari.aperturaMinuti)} – '
+      '${_hhmm(orari.chiusuraMinuti)}';
+}
+
+/// Messaggio dell'errore da mostrare all'utente.
+String _messaggio(Object errore) =>
+    errore is AppException ? errore.message : AppException.unexpected().message;
+
+/// Riquadro con messaggio d'errore e "Riprova".
+Widget _erroreConRiprova(String messaggio, VoidCallback onRiprova) {
+  return Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            messaggio,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: ColoriKickly.errore),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton(onPressed: onRiprova, child: const Text('Riprova')),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Etichetta maiuscola di sezione, come negli altri mock-up.
+Widget _titoloSezione(BuildContext context, String testo) {
+  return Padding(
+    padding: const EdgeInsets.only(top: 20, bottom: 8),
+    child: Text(testo, style: Theme.of(context).textTheme.labelMedium),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Home (UI_GES_2)
+// ---------------------------------------------------------------------------
+
+/// Home del Gestore: saluto, indicatori, ultimi accrediti e account.
+class _Home extends ConsumerStatefulWidget {
+  const _Home();
+
+  @override
+  ConsumerState<_Home> createState() => _HomeState();
+}
+
+class _HomeState extends ConsumerState<_Home> {
+  GestoreCampo? _gestore;
+  List<Campo> _campi = const [];
+  List<Transazione> _movimenti = const [];
+  double _accreditato = 0;
+  double _inAttesa = 0;
+  bool _caricamento = true;
+  String? _errore;
+  bool _collegamentoInCorso = false;
+  String? _erroreCollegamento;
+
+  @override
+  void initState() {
+    super.initState();
+    _carica();
+  }
+
+  /// Legge account, campi e accrediti del Gestore e aggiorna la schermata.
+  Future<void> _carica() async {
+    setState(() {
+      _caricamento = true;
+      _errore = null;
+    });
+    try {
+      final String? id = ref
+          .read(autenticazioneControlProvider)
+          .idAccountAutenticato;
+      if (id == null) {
+        throw AppException(
+          message: 'Sessione scaduta: accedi di nuovo',
+          code: 'sessione_assente',
+        );
+      }
+      final Account? account = await ref
+          .read(registrazioneControlProvider)
+          .accountAutenticato();
+      final campi = await ref
+          .read(gestioneCampiControlProvider)
+          .visualizzaCampiGestore(id);
+      final riepilogo = await ref
+          .read(gestioneTransazioniControlProvider)
+          .riepilogoAccrediti(id);
+      if (!mounted) return;
+      setState(() {
+        _gestore = account is GestoreCampo ? account : null;
+        _campi = campi;
+        _movimenti = riepilogo.movimenti;
+        _accreditato = riepilogo.totaleAccreditato;
+        _inAttesa = riepilogo.totaleInAttesa;
+        _caricamento = false;
+      });
+    } on Object catch (errore) {
+      if (!mounted) return;
+      setState(() {
+        _caricamento = false;
+        _errore = _messaggio(errore);
+      });
+    }
+  }
+
+  /// Chiede l'URL della procedura guidata del fornitore e lo apre in un
+  /// browser (UI_GES_1 "Collega account").
+  Future<void> _collegaAccount() async {
+    setState(() {
+      _collegamentoInCorso = true;
+      _erroreCollegamento = null;
+    });
+    try {
+      final String url = await ref
+          .read(gestioneTransazioniControlProvider)
+          .avviaCollegamentoAccount();
+      final Uri? uri = Uri.tryParse(url);
+      if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+        throw AppException.unexpected(originalError: url);
+      }
+      final bool aperto = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!aperto) {
+        throw AppException.unexpected(originalError: 'launchUrl false');
+      }
+    } on Object catch (errore) {
+      if (!mounted) return;
+      setState(() => _erroreCollegamento = _messaggio(errore));
+    } finally {
+      if (mounted) setState(() => _collegamentoInCorso = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_caricamento) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_errore != null) return _erroreConRiprova(_errore!, _carica);
+
+    final GestioneCampiControl campiControl = ref.read(
+      gestioneCampiControlProvider,
+    );
+    final bool collegato = _gestore?.idAccountPagamenti != null;
+    final String nome = _gestore == null
+        ? 'Gestore'
+        : '${_gestore!.nome} ${_gestore!.cognome}';
+
+    return RefreshIndicator(
+      onRefresh: _carica,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+        children: [
+          Text(nome, style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 4),
+          Text(
+            _campi.length == 1
+                ? '1 campo nella tua struttura'
+                : '${_campi.length} campi nella tua struttura',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: _indicatore(
+                  'ACCREDITATO',
+                  _euro(_accreditato),
+                  'già disposto dal fornitore',
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _indicatore(
+                  'IN ATTESA',
+                  _euro(_inAttesa),
+                  'da accreditare',
+                  evidenza: true,
+                ),
+              ),
+            ],
+          ),
+          _titoloSezione(context, 'ULTIMI ACCREDITI'),
+          if (_movimenti.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'Nessun accredito per ora. Compariranno quando una partita '
+                  'prenotata sui tuoi campi sarà confermata.',
+                  key: const Key('dashboard_gestore_nessun_accredito'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            )
+          else
+            for (final Transazione t in _movimenti.take(3)) _movimento(t),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const Key('dashboard_gestore_gestisci_campi'),
+              onPressed: () => context.go('/gestore/campi'),
+              child: const Text('Gestisci campi, tariffe e disponibilità'),
+            ),
+          ),
+          _titoloSezione(context, 'ACCREDITI'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    collegato
+                        ? 'Account di pagamento collegato: riceverai le quote '
+                              'al netto della commissione di Kickly.'
+                        : 'Per ricevere le quote collega un account presso il '
+                              'fornitore di pagamento. I dati bancari restano '
+                              'presso di lui.',
+                    key: const Key('dashboard_gestore_stato_account'),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    key: const Key('dashboard_gestore_collega_account'),
+                    onPressed: _collegamentoInCorso ? null : _collegaAccount,
+                    child: _collegamentoInCorso
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(
+                            collegato ? 'Aggiorna account' : 'Collega account',
+                          ),
+                  ),
+                  if (_erroreCollegamento != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        _erroreCollegamento!,
+                        key: const Key('dashboard_gestore_errore_collegamento'),
+                        style: const TextStyle(color: ColoriKickly.errore),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          _titoloSezione(context, 'I TUOI CAMPI'),
+          if (_campi.isEmpty)
+            Text(
+              'Non hai ancora campi: aggiungine uno per essere prenotabile.',
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else
+            for (final Campo c in _campi)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  '${c.nome} · ${_euro(c.tariffaOraria)}/ora · '
+                  '${_descriviOrari(campiControl, c)}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  /// Riquadro con un indicatore numerico.
+  Widget _indicatore(
+    String etichetta,
+    String valore,
+    String nota, {
+    bool evidenza = false,
+  }) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(etichetta, style: Theme.of(context).textTheme.labelMedium),
+            const SizedBox(height: 6),
+            Text(
+              valore,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                color: evidenza ? ColoriKickly.accento : ColoriKickly.testo,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(nota, style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Riga di un accredito con importo e stato.
+  Widget _movimento(Transazione t) => _RigaAccredito(transazione: t);
+}
+
+// ---------------------------------------------------------------------------
+// Elenco dei campi (UI_GES_1)
+// ---------------------------------------------------------------------------
+
+/// Elenco dei campi del Gestore con "Aggiungi un campo".
+class _ElencoCampi extends ConsumerStatefulWidget {
+  const _ElencoCampi();
+
+  @override
+  ConsumerState<_ElencoCampi> createState() => _ElencoCampiState();
+}
+
+class _ElencoCampiState extends ConsumerState<_ElencoCampi> {
+  List<Campo>? _campi;
+  String? _errore;
+
+  @override
+  void initState() {
+    super.initState();
+    _carica();
+  }
+
+  /// Legge i campi del Gestore dal Control.
+  Future<void> _carica() async {
+    setState(() => _errore = null);
+    try {
+      final String? id = ref
+          .read(autenticazioneControlProvider)
+          .idAccountAutenticato;
+      if (id == null) {
+        throw AppException(
+          message: 'Sessione scaduta: accedi di nuovo',
+          code: 'sessione_assente',
+        );
+      }
+      final campi = await ref
+          .read(gestioneCampiControlProvider)
+          .visualizzaCampiGestore(id);
+      if (!mounted) return;
+      setState(() => _campi = campi);
+    } on Object catch (errore) {
+      if (!mounted) return;
+      setState(() => _errore = _messaggio(errore));
+    }
+  }
+
+  /// Apre il modulo (nuovo o di modifica) e ricarica l'elenco al ritorno.
+  Future<void> _apri({Campo? campo}) async {
+    await context.push<void>(
+      campo == null ? '/gestore/campi/nuovo' : '/gestore/campi/${campo.id}',
+      extra: campo,
+    );
+    if (mounted) await _carica();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_errore != null) return _erroreConRiprova(_errore!, _carica);
+    final campi = _campi;
+    if (campi == null) return const Center(child: CircularProgressIndicator());
+
+    final GestioneCampiControl control = ref.read(gestioneCampiControlProvider);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+      children: [
+        Text('Campi', style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 4),
+        Text(
+          'Aggiungi campi e modifica tariffe e orari in qualsiasi momento.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        _titoloSezione(context, 'CAMPI DELLA STRUTTURA'),
+        if (campi.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'Non hai ancora campi. Aggiungine uno per poter essere '
+                'prenotato.',
+                key: const Key('dashboard_gestore_nessun_campo'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          )
+        else
+          Card(
+            child: Column(
+              children: [
+                for (final Campo c in campi)
+                  ListTile(
+                    key: Key('dashboard_gestore_campo_${c.id}'),
+                    title: Text(c.nome),
+                    subtitle: Text(
+                      '${c.ubicazione}\n${_euro(c.tariffaOraria)}/ora · '
+                      '${_descriviOrari(control, c)}',
+                    ),
+                    isThreeLine: true,
+                    trailing: Text(
+                      control.interpretaOrariDisponibilita(
+                                c.orariDisponibilita,
+                              ) ==
+                              null
+                          ? 'INCOMPLETO'
+                          : 'PRONTO',
+                      style: TextStyle(
+                        color:
+                            control.interpretaOrariDisponibilita(
+                                  c.orariDisponibilita,
+                                ) ==
+                                null
+                            ? ColoriKickly.testoSecondario
+                            : ColoriKickly.accento,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                      ),
+                    ),
+                    onTap: () => _apri(campo: c),
+                  ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            key: const Key('dashboard_gestore_aggiungi_campo'),
+            onPressed: () => _apri(),
+            child: const Text('Aggiungi un campo'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Modulo del campo (UI_GES_3)
+// ---------------------------------------------------------------------------
+
+/// Modulo di creazione o modifica di un campo: nome, indirizzo, tariffa e
+/// disponibilita' settimanale (una fascia, come `Campo.orariDisponibilita`).
+class _ModuloCampo extends ConsumerStatefulWidget {
+  const _ModuloCampo({required this.campo});
+
+  /// Campo da modificare; null per un campo nuovo.
+  final Campo? campo;
+
+  @override
+  ConsumerState<_ModuloCampo> createState() => _ModuloCampoState();
+}
+
+class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
+  final TextEditingController _nome = TextEditingController();
+  final TextEditingController _ubicazione = TextEditingController();
+  final TextEditingController _tariffa = TextEditingController();
+  int _giornoInizio = 1;
+  int _giornoFine = 7;
+  int _apertura = 9 * 60;
+  int _chiusura = 23 * 60;
+  bool _salvataggio = false;
+  String? _erroreGenerale;
+  final Map<String, String> _erroriCampo = {};
+
+  @override
+  void initState() {
+    super.initState();
+    final Campo? campo = widget.campo;
+    if (campo != null) {
+      _nome.text = campo.nome;
+      _ubicazione.text = campo.ubicazione;
+      _tariffa.text = campo.tariffaOraria
+          .toStringAsFixed(2)
+          .replaceAll('.', ',');
+      final orari = ref
+          .read(gestioneCampiControlProvider)
+          .interpretaOrariDisponibilita(campo.orariDisponibilita);
+      if (orari != null) {
+        _giornoInizio = orari.giornoInizio;
+        _giornoFine = orari.giornoFine;
+        _apertura = orari.aperturaMinuti;
+        _chiusura = orari.chiusuraMinuti;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _nome.dispose();
+    _ubicazione.dispose();
+    _tariffa.dispose();
+    super.dispose();
+  }
+
+  /// Salva il campo tramite il Control; gli errori di validazione restano
+  /// accanto al controllo corrispondente.
+  Future<void> _salva() async {
+    setState(() {
+      _salvataggio = true;
+      _erroreGenerale = null;
+      _erroriCampo.clear();
+    });
+    try {
+      final String? id = ref
+          .read(autenticazioneControlProvider)
+          .idAccountAutenticato;
+      if (id == null) {
+        throw AppException(
+          message: 'Sessione scaduta: accedi di nuovo',
+          code: 'sessione_assente',
+        );
+      }
+      final String testoTariffa = _tariffa.text.trim().replaceAll(',', '.');
+      await ref
+          .read(gestioneCampiControlProvider)
+          .salvaCampo(
+            gestoreId: id,
+            campoId: widget.campo?.id,
+            nome: _nome.text,
+            ubicazione: _ubicazione.text,
+            tariffaOraria: double.tryParse(testoTariffa),
+            orari: (
+              giornoInizio: _giornoInizio,
+              giornoFine: _giornoFine,
+              aperturaMinuti: _apertura,
+              chiusuraMinuti: _chiusura,
+            ),
+          );
+      if (!mounted) return;
+      context.pop();
+    } on DatiCampoNonValidiException catch (errore) {
+      if (!mounted) return;
+      setState(() => _erroriCampo[errore.campo] = errore.message);
+    } on Object catch (errore) {
+      if (!mounted) return;
+      setState(() => _erroreGenerale = _messaggio(errore));
+    } finally {
+      if (mounted) setState(() => _salvataggio = false);
+    }
+  }
+
+  /// Apre il selettore dell'ora per apertura o chiusura.
+  Future<void> _scegliOra({required bool apertura}) async {
+    final int attuale = apertura ? _apertura : _chiusura;
+    final TimeOfDay? scelta = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: attuale ~/ 60, minute: attuale % 60),
+    );
+    if (!mounted || scelta == null) return;
+    setState(() {
+      final int minuti = scelta.hour * 60 + scelta.minute;
+      if (apertura) {
+        _apertura = minuti;
+      } else {
+        _chiusura = minuti;
+      }
+      _erroriCampo.remove(DatiCampoNonValidiException.campoOrari);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool nuovo = widget.campo == null;
+    return Scaffold(
+      appBar: AppBar(title: Text(nuovo ? 'Nuovo campo' : widget.campo!.nome)),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+          children: [
+            _titoloSezione(context, 'DATI DEL CAMPO'),
+            TextField(
+              key: const Key('modulo_campo_nome'),
+              controller: _nome,
+              decoration: InputDecoration(
+                labelText: 'Denominazione',
+                errorText: _erroriCampo[DatiCampoNonValidiException.campoNome],
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('modulo_campo_ubicazione'),
+              controller: _ubicazione,
+              decoration: InputDecoration(
+                labelText: 'Indirizzo',
+                errorText:
+                    _erroriCampo[DatiCampoNonValidiException.campoUbicazione],
+              ),
+            ),
+            _titoloSezione(context, 'TARIFFA'),
+            TextField(
+              key: const Key('modulo_campo_tariffa'),
+              controller: _tariffa,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: 'Costo per ora (€)',
+                errorText:
+                    _erroriCampo[DatiCampoNonValidiException.campoTariffa],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Kickly trattiene una commissione su ogni prenotazione: '
+              'riceverai la tariffa al netto, tramite il fornitore di '
+              'pagamento.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            _titoloSezione(context, 'DISPONIBILITÀ SETTIMANALE'),
+            Row(
+              children: [
+                Expanded(
+                  child: _sceltaGiorno(
+                    'Dal',
+                    _giornoInizio,
+                    (int g) => setState(() {
+                      _giornoInizio = g;
+                      _erroriCampo.remove(
+                        DatiCampoNonValidiException.campoGiorni,
+                      );
+                    }),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _sceltaGiorno(
+                    'Al',
+                    _giornoFine,
+                    (int g) => setState(() {
+                      _giornoFine = g;
+                      _erroriCampo.remove(
+                        DatiCampoNonValidiException.campoGiorni,
+                      );
+                    }),
+                  ),
+                ),
+              ],
+            ),
+            if (_erroriCampo[DatiCampoNonValidiException.campoGiorni] != null)
+              _testoErrore(
+                _erroriCampo[DatiCampoNonValidiException.campoGiorni]!,
+              ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    key: const Key('modulo_campo_apertura'),
+                    onPressed: _salvataggio
+                        ? null
+                        : () => _scegliOra(apertura: true),
+                    child: Text('Apre ${_hhmm(_apertura)}'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton(
+                    key: const Key('modulo_campo_chiusura'),
+                    onPressed: _salvataggio
+                        ? null
+                        : () => _scegliOra(apertura: false),
+                    child: Text('Chiude ${_hhmm(_chiusura)}'),
+                  ),
+                ),
+              ],
+            ),
+            if (_erroriCampo[DatiCampoNonValidiException.campoOrari] != null)
+              _testoErrore(
+                _erroriCampo[DatiCampoNonValidiException.campoOrari]!,
+              ),
+            if (_erroreGenerale != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Text(
+                  _erroreGenerale!,
+                  key: const Key('modulo_campo_errore'),
+                  style: const TextStyle(color: ColoriKickly.errore),
+                ),
+              ),
+            const SizedBox(height: 24),
+            FilledButton(
+              key: const Key('modulo_campo_salva'),
+              onPressed: _salvataggio ? null : _salva,
+              child: _salvataggio
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: Colors.black,
+                      ),
+                    )
+                  : const Text('Salva configurazione'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Menu a tendina con i sette giorni.
+  Widget _sceltaGiorno(
+    String etichetta,
+    int valore,
+    ValueChanged<int> onChanged,
+  ) {
+    return DropdownButtonFormField<int>(
+      initialValue: valore,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: etichetta),
+      items: [
+        for (int g = 1; g <= 7; g++)
+          DropdownMenuItem<int>(value: g, child: Text(_nomiGiorni[g - 1])),
+      ],
+      onChanged: _salvataggio
+          ? null
+          : (int? g) => g == null ? null : onChanged(g),
+    );
+  }
+
+  /// Errore di validazione sotto un controllo.
+  Widget _testoErrore(String messaggio) => Padding(
+    padding: const EdgeInsets.only(left: 4, top: 6),
+    child: Text(
+      messaggio,
+      style: const TextStyle(color: ColoriKickly.errore, fontSize: 12),
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Prenotazioni e accrediti (UI_GES_4)
+// ---------------------------------------------------------------------------
+
+/// Totali e movimenti degli accrediti del Gestore.
+class _Accrediti extends ConsumerStatefulWidget {
+  const _Accrediti();
+
+  @override
+  ConsumerState<_Accrediti> createState() => _AccreditiState();
+}
+
+class _AccreditiState extends ConsumerState<_Accrediti> {
+  List<Transazione>? _movimenti;
+  double _accreditato = 0;
+  double _inAttesa = 0;
+  String? _errore;
+
+  @override
+  void initState() {
+    super.initState();
+    _carica();
+  }
+
+  /// Legge il riepilogo degli accrediti dal Control.
+  Future<void> _carica() async {
+    setState(() => _errore = null);
+    try {
+      final String? id = ref
+          .read(autenticazioneControlProvider)
+          .idAccountAutenticato;
+      if (id == null) {
+        throw AppException(
+          message: 'Sessione scaduta: accedi di nuovo',
+          code: 'sessione_assente',
+        );
+      }
+      final riepilogo = await ref
+          .read(gestioneTransazioniControlProvider)
+          .riepilogoAccrediti(id);
+      if (!mounted) return;
+      setState(() {
+        _movimenti = riepilogo.movimenti;
+        _accreditato = riepilogo.totaleAccreditato;
+        _inAttesa = riepilogo.totaleInAttesa;
+      });
+    } on Object catch (errore) {
+      if (!mounted) return;
+      setState(() => _errore = _messaggio(errore));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_errore != null) return _erroreConRiprova(_errore!, _carica);
+    final movimenti = _movimenti;
+    if (movimenti == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return RefreshIndicator(
+      onRefresh: _carica,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+        children: [
+          Text(
+            'Prenotazioni e accrediti',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('In attesa di accredito'),
+                      Text(_euro(_inAttesa)),
+                    ],
+                  ),
+                  const Divider(height: 24, color: ColoriKickly.bordo),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Accreditato a te',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        _euro(_accreditato),
+                        key: const Key('dashboard_gestore_totale_accreditato'),
+                        style: const TextStyle(
+                          color: ColoriKickly.accento,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          _titoloSezione(context, 'MOVIMENTI RECENTI'),
+          if (movimenti.isEmpty)
+            Text(
+              'Nessun movimento per ora.',
+              key: const Key('dashboard_gestore_nessun_movimento'),
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else
+            for (final Transazione t in movimenti)
+              _RigaAccredito(transazione: t),
+          const SizedBox(height: 12),
+          Text(
+            'Gli accrediti sono disposti dal fornitore di pagamento al netto '
+            'della commissione, dopo la conferma della partita.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Riga di un accredito: data, importo e stato.
+class _RigaAccredito extends StatelessWidget {
+  const _RigaAccredito({required this.transazione});
+
+  final Transazione transazione;
+
+  @override
+  Widget build(BuildContext context) {
+    final String stato = switch (transazione.stato) {
+      StatoTransazione.completata => 'ACCREDITATO',
+      StatoTransazione.inAttesa => 'IN ATTESA',
+      _ => 'NON RIUSCITO',
+    };
+    final Color colore = switch (transazione.stato) {
+      StatoTransazione.completata => ColoriKickly.accento,
+      StatoTransazione.inAttesa => ColoriKickly.testoSecondario,
+      _ => ColoriKickly.errore,
+    };
+    final DateTime? data = transazione.dataEsito?.toLocal();
+    final String quando = data == null
+        ? 'Data non ancora disponibile'
+        : '${data.day.toString().padLeft(2, '0')}/'
+              '${data.month.toString().padLeft(2, '0')}/${data.year}';
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        title: Text('Accredito · $quando'),
+        subtitle: Text(stato, style: TextStyle(color: colore, fontSize: 12)),
+        trailing: Text(
+          _euro(transazione.importo),
+          style: TextStyle(color: colore, fontWeight: FontWeight.w700),
+        ),
+      ),
+    );
+  }
+}
