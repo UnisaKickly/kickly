@@ -521,12 +521,12 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                     ? null
                     : _pubblicaPartita,
                 child: _caricamento
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 22,
                         height: 22,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.5,
-                          color: Colors.black,
+                          color: Theme.of(context).colorScheme.onPrimary,
                         ),
                       )
                     : Text(_errore == null ? 'Pubblica la partita' : 'Riprova'),
@@ -705,12 +705,12 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                       ? null
                       : () => _inviaRisposta(conferma: true),
                   child: _invioRsvpInCorso && _confermaInCorso == true
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 22,
                           height: 22,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.5,
-                            color: Colors.black,
+                            color: Theme.of(context).colorScheme.onPrimary,
                           ),
                         )
                       : const Text('Ci sono'),
