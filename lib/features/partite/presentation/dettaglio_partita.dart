@@ -754,7 +754,9 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     );
   }
 
-  /// Mostra il pagamento solo se la quota del Giocatore è ancora da versare.
+  /// Mostra il pagamento solo per quote da versare in partite non terminali.
+  /// Lo nasconde quando la partita e' Annullata o Conclusa, perche' in quegli
+  /// stati non si deve piu' proporre il versamento.
   Widget _buildPulsantePagaQuota(BuildContext context) {
     if (_quotaGiocatore == null) {
       return const SizedBox.shrink();
@@ -767,12 +769,14 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
           return _messaggioErroreAzione(snapshot.error!);
         }
         final quota = snapshot.data;
+        final partita = widget.partita!;
         if (quota == null ||
-            quota.statoVersamento != StatoVersamento.daVersare) {
+            quota.statoVersamento != StatoVersamento.daVersare ||
+            partita.stato == StatoPartita.annullata ||
+            partita.stato == StatoPartita.conclusa) {
           return const SizedBox.shrink();
         }
 
-        final partita = widget.partita!;
         return Padding(
           padding: const EdgeInsets.only(top: 12),
           child: FilledButton.icon(
