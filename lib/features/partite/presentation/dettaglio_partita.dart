@@ -167,6 +167,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
   bool? _confermaInCorso;
   String? _erroreRsvp;
   String? _esitoRsvp;
+  int? _ultimoNumeroPostiOsservati;
 
   @override
   /// Avvia le letture RSVP e le azioni disponibili solo nella modalità dettaglio.
@@ -187,14 +188,35 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
         partita.stato == StatoPartita.conclusa && idGiocatore != null
         ? control.haPartecipazioneConfermata(partita.id, idGiocatore)
         : Future<bool>.value(false);
-    _quotaGiocatore = idGiocatore == null
-        ? Future<Quota?>.value(null)
-        : ref
-              .read(gestioneTransazioniControlProvider)
-              .leggiQuotaGiocatore(
-                partitaId: partita.id,
-                idGiocatore: idGiocatore,
-              );
+    _quotaGiocatore = _leggiQuotaGiocatore();
+  }
+
+  /// Legge la quota del Giocatore autenticato, oppure null se non autenticato.
+  Future<Quota?> _leggiQuotaGiocatore() {
+    final String? idGiocatore = ref.read(idGiocatoreAutenticatoProvider)();
+    if (idGiocatore == null) return Future<Quota?>.value(null);
+
+    return ref
+        .read(gestioneTransazioniControlProvider)
+        .leggiQuotaGiocatore(
+          partitaId: widget.partita!.id,
+          idGiocatore: idGiocatore,
+        );
+  }
+
+  /// Rilegge la quota quando il contatore raggiunge zero, senza aggiornare lo
+  /// stato durante la build o ripetere l'aggiornamento ai rebuild successivi.
+  void _aggiornaQuotaSePartitaCompleta(int postiDisponibili) {
+    final int? postiPrecedenti = _ultimoNumeroPostiOsservati;
+    _ultimoNumeroPostiOsservati = postiDisponibili;
+    if (postiDisponibili != 0 || postiPrecedenti == 0) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() {
+        _quotaGiocatore = _leggiQuotaGiocatore();
+      });
+    });
   }
 
   /// Finalizza la Partita tramite il Control e impedisce invii duplicati.
@@ -262,6 +284,9 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       if (!mounted) return;
       setState(() {
         _esitoRsvp = conferma ? 'Presenza confermata.' : 'Presenza ritirata.';
+        if (conferma) {
+          _quotaGiocatore = _leggiQuotaGiocatore();
+        }
       });
     } on PartitaAlCompletoException catch (errore) {
       _mostraErroreRsvp(errore.message);
@@ -296,6 +321,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     final partita = widget.partita!;
     setState(() {
       _erroreRsvp = null;
+      _ultimoNumeroPostiOsservati = null;
       _streamPostiDisponibili = control.osservaPostiDisponibili(partita.id);
       _numeroRetryStream++;
     });
@@ -592,6 +618,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                     }
 
                     final int postiDisponibili = snapshot.data!;
+                    _aggiornaQuotaSePartitaCompleta(postiDisponibili);
                     final int partecipantiConfermati =
                         widget.numPartecipantiRichiesti - postiDisponibili;
                     final double avanzamento =
