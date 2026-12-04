@@ -1,0 +1,208 @@
+# Test end-to-end con Patrol (KCK-309)
+
+Questo documento spiega come eseguire in locale i test di sistema di Kickly
+scritti con [Patrol](https://patrol.leancode.co/documentation) e riporta
+l'esito dello spike KCK-309.
+
+## Cos'e' e perche'
+
+Il Test Plan (`C12_TP.md`, §6.1 Testing di Sistema) sceglie Patrol come
+strumento per il testing di sistema: un framework open source per Flutter che
+avvia l'app reale su un dispositivo (qui l'emulatore Android), riproduce le
+azioni di un utente (tap, inserimento di testo) e controlla cio' che compare
+sullo schermo. A differenza dei test in `test/`, che usano i mock del livello
+Data, un test Patrol attraversa tutti i livelli: GUI, Control, Repository e il
+backend Supabase vero.
+
+I test Patrol seguono le stesse regole di `docs/test/README.md`: solo test case
+della TCS, un test per TC, esito atteso dall'oracolo della TCS.
+
+## Requisiti
+
+| Strumento | Versione usata nello spike |
+|---|---|
+| Flutter | 3.47.0 |
+| `patrol` (dev_dependency) | 4.12.0 |
+| `patrol_cli` | 4.10.0 |
+| Android SDK + emulatore | AVD `Medium_Phone_API_37.0` (Android API 37) |
+| Backend | progetto Supabase online del team (vedi sotto) |
+
+In alternativa al progetto online si puo' usare Supabase in locale, che richiede
+Docker e la Supabase CLI (vedi "Alternativa: backend locale").
+
+## Preparazione (una tantum)
+
+1. Installa la CLI di Patrol e mettila nel `PATH`:
+
+   ```bash
+   flutter pub global activate patrol_cli
+   export PATH="$HOME/.pub-cache/bin:$PATH"
+   ```
+
+   Se `patrol doctor` segnala `ANDROID_HOME` non impostata, aggiungi anche
+   `export ANDROID_HOME="$HOME/Library/Android/sdk"` (macOS).
+
+2. Controlla l'ambiente: `patrol doctor` (le voci Android devono essere verdi).
+
+3. Configurazione del backend: si usa il `config.json` gia' presente nella
+   radice del repo (ignorato da git, vedi `config.example.json`), con
+   `SUPABASE_URL` e `SUPABASE_ANON_KEY` del progetto online. Le chiavi non vanno
+   mai scritte in documenti, ticket o commit.
+
+4. Account di test: alcuni TC richiedono un account gia' esistente. Per
+   `TC_1.3_4` serve un Giocatore con email e password della pre-condizione del
+   TC in `C12_TCS.md` (dati fittizi della TCS) e onboarding completato. Va creato **una sola
+   volta** sul progetto online, con le stesse chiamate che fa l'app
+   (`SupabaseAccountRepository`), usando solo la chiave anon e il token
+   dell'utente (mai la service_role):
+
+   - registrazione: `POST <SUPABASE_URL>/auth/v1/signup` con header `apikey`
+     e corpo `{"email", "password", "data": {"nome": "Marco", "cognome":
+     "Rossi", "eta": 26}}` (il trigger crea la riga di `account`). Prima
+     controllare con `GET <SUPABASE_URL>/auth/v1/settings` che
+     `mailer_autoconfirm` sia `true`: altrimenti la signup manderebbe una mail
+     di conferma a un indirizzo reale;
+   - login: `POST <SUPABASE_URL>/auth/v1/token?grant_type=password` e uso del
+     JWT restituito come `Authorization: Bearer` nelle chiamate seguenti;
+   - ruolo: `PATCH /rest/v1/account?id=eq.<id>` con
+     `{"ruolo_account": "Giocatore"}`;
+   - Player Card: `POST /rest/v1/giocatore` con `{"account_id": "<id>",
+     "ruolo_preferito_in_campo": "Centrocampista", "piede_dominante": "Destro"}`;
+   - fine onboarding: `PATCH /rest/v1/account?id=eq.<id>` con
+     `{"stato_onboarding": "completato"}`.
+
+   In alternativa l'account si crea a mano dall'app (registrazione + onboarding
+   come Giocatore, ruolo Centrocampista, piede Destro). Nello spike e' andata
+   cosi': la creazione via script dal Mac di prova e' stata bloccata dal
+   controllo dei permessi dell'assistente (scrittura su un backend condiviso),
+   quindi l'account e' stato creato a mano dall'app e poi verificato con un
+   login e una lettura via REST (ruolo Giocatore, onboarding completato).
+
+5. Avvia l'emulatore e aspetta che il boot sia completo (un test lanciato a
+   meta' boot fallisce):
+
+   ```bash
+   emulator -avd Medium_Phone_API_37.0 -no-snapshot-load &
+   adb wait-for-device
+   ```
+
+## Comando unico
+
+Dalla radice del repo:
+
+```bash
+patrol test --device emulator-5554 -t patrol_test/utenza/autenticazione_test.dart --dart-define-from-file=config.json --dart-define=KICKLY_TEST_EMAIL=<email> --dart-define=KICKLY_TEST_PASSWORD=<password>
+```
+
+`--device` serve quando sono collegati piu' dispositivi (sul Mac ci sono sempre
+anche `macos` e `chrome`): senza, Patrol chiede in modo interattivo quale usare.
+`<email>` e `<password>` sono quelle della pre-condizione del TC in
+`C12_TCS.md`. Le credenziali dell'account di test si passano con
+`--dart-define` e non stanno nel codice del test; se mancano il test fallisce con un messaggio che spiega il comando.
+
+## Dove stanno i test
+
+- Cartella: `patrol_test/<sottosistema>/` (stessi sottosistemi di
+  `lib/features/`), ad es. `patrol_test/utenza/autenticazione_test.dart`.
+- Nome del test: come in `docs/test/README.md`, `tc_<g>_<f>_<n>_descrizione`
+  (es. `tc_1_3_4_login_corretto_mostra_dashboard`), con preparazione ed esito
+  atteso nei commenti.
+- Configurazione di Patrol: sezione `patrol:` di `pubspec.yaml` (nome dell'app e
+  package Android) e, lato Android, `android/app/build.gradle.kts` (runner
+  `PatrolJUnitRunner`, `clearPackageData`, orchestrator) e
+  `android/app/src/androidTest/java/it/unisa/kickly/kickly/MainActivityTest.java`
+  (richiesto dalla documentazione di Patrol 4.x).
+- `patrol_test/test_bundle.dart` e' generato da Patrol a ogni esecuzione e non
+  va committato.
+
+## Alternativa: backend locale
+
+Con Docker Desktop e la Supabase CLI si puo' usare il backend locale
+(`supabase start`). In quel caso:
+
+- il config va tenuto **fuori dal repo** (es. `~/kickly-test/config.emulatore.json`)
+  con `SUPABASE_URL=http://10.0.2.2:54321` (l'emulatore vede il Mac
+  all'indirizzo `10.0.2.2`) e la chiave anon/publishable data da `supabase status`;
+- Android blocca l'HTTP in chiaro: serve un `network_security_config` **solo per
+  la build di debug** (`android/app/src/debug/`) che lo permetta solo verso
+  `10.0.2.2`;
+- l'account di test si crea con la signup locale e l'onboarding con `psql` su
+  `postgresql://postgres:postgres@127.0.0.1:54322/postgres`.
+
+Nello spike non e' stato provato: sul Mac di prova Docker non e' installato.
+
+## Problemi incontrati
+
+- **Docker assente**: il piano iniziale prevedeva Supabase locale; sul Mac di
+  prova Docker non c'e', quindi si e' passati al progetto online del team (il
+  backend locale resta documentato come alternativa).
+- **`MainActivityTest.java` ancora richiesto** in Patrol 4.x: va creato nel
+  package dell'app (`it.unisa.kickly.kickly`), altrimenti `MainActivity` non
+  si risolve.
+- **Scelta interattiva del dispositivo**: con emulatore, macOS e Chrome
+  disponibili `patrol test` chiede quale usare e, senza terminale interattivo,
+  resta bloccato in attesa. Risolto con `--device emulator-5554`.
+- **`ANDROID_HOME` non impostata**: `patrol doctor` la segnala; la build
+  funziona comunque perche' Gradle trova l'SDK da `android/local.properties`.
+- **Avvisi non bloccanti** durante la build: Java 25 ("can cause issues on
+  Android", consigliati 17 o 21) e plugin `patrol` che applica il Kotlin Gradle
+  Plugin (Flutter avvisa che in futuro non sara' piu' supportato). Nessun
+  effetto nello spike.
+- **Avvio dell'app nel test**: la documentazione di Patrol consiglia di non
+  chiamare `runApp()` nel test ma di replicare `main()` con `$.pumpWidget()`.
+  Per non toccare `lib/` il test chiama `main()` dell'app: sull'emulatore
+  l'app si avvia e il flusso arriva fino al login senza problemi.
+
+## Limiti
+
+- iOS non provato: sul Mac di prova manca la configurazione Xcode per Patrol
+  (servono anche il setup iOS della documentazione e `ideviceinstaller` per i
+  dispositivi fisici).
+- La CI non esegue Patrol: i test in `patrol_test/` girano solo in locale con un
+  emulatore e un backend raggiungibile.
+- `scripts/tracciabilita.sh` cerca i test solo in `test/`: un TC coperto solo da
+  un test Patrol non risulta tracciato.
+- Il test usa un backend condiviso (progetto online): l'account di test deve
+  esistere e restare con onboarding completato; chi lo modifica rompe il test.
+
+## Esito dello spike
+
+Data: 04/12/2026.
+
+- Build dei due APK (`patrol build android`): riuscita, circa 2 min 30 s la
+  prima volta.
+- Prima esecuzione sull'emulatore API 37, senza account di test sul backend:
+  l'app si avvia, il test apre la schermata di accesso, inserisce email e
+  password e preme «Accedi»; fallisce sull'oracolo (la dashboard non compare
+  entro 10 s) perche' l'account non esiste ancora. Durata 99 s in tutto
+  (46 s di esecuzione del test). Patrol, orchestrator e API 37 funzionano.
+- Esecuzioni con l'account di test creato (stesso comando unico, con
+  `--device emulator-5554`), due verdi di fila:
+
+  | Esecuzione | Esito | Build APK | Esecuzione test | Totale comando |
+  |---|---|---|---|---|
+  | 1 | 1/1 verde | 3,7 s | 48 s | 67 s |
+  | 2 | 1/1 verde | 3,5 s | 30 s | 41 s |
+| 3, dopo la revisione del tester | 1/1 verde | - | 23 s | 36 s |
+
+  Dopo la revisione del tester l'oracolo e' piu' preciso: il test verifica
+  che l'app parta dalla schermata iniziale (utente non autenticato), che
+  compaia la Home della dashboard con la card del Giocatore «Marco Rossi»
+  (UI_6), che la schermata di accesso sparisca e che il token di sessione sia
+  salvato nel Secure Storage.
+
+- `dart format .`, `flutter analyze` e `flutter test` restano verdi.
+- Esito: **GO**. Patrol 4.12 con patrol_cli 4.10 funziona con Flutter 3.47.0
+  sull'emulatore Android API 37, e il test `tc_1_3_4` rispetta l'oracolo della
+  TCS senza modifiche a `lib/`.
+
+### Scostamenti dal piano iniziale
+
+- Backend: progetto Supabase online invece di Supabase locale (Docker assente).
+- Comando unico con `--device emulator-5554`, per non far chiedere a Patrol il
+  dispositivo in modo interattivo.
+- Il test avvia l'app chiamando `main()`, anche se la documentazione di Patrol
+  consiglia `$.pumpWidget()`: funziona e non richiede modifiche a `lib/`.
+- `patrol_test/test_bundle.dart` viene generato a ogni esecuzione: come
+  consiglia la documentazione di Patrol, e' stato aggiunto a `.gitignore`.
+- Account di test creato a mano dall'app (vedi "Preparazione").
