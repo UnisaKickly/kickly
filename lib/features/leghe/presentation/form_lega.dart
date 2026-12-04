@@ -233,7 +233,6 @@ class _FormLegaState extends ConsumerState<FormLega> {
                             // Limite di UI_LEG_2; lo ricontrolla il Control.
                             maxLength: GestioneLegaControl.lunghezzaMassimaNome,
                             textInputAction: TextInputAction.done,
-                            onSubmitted: (_) => _invia(),
                             style: const TextStyle(color: ColoriKickly.testo),
                             decoration: InputDecoration(
                               hintText: 'Champions del Giovedì',
