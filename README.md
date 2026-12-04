@@ -193,7 +193,9 @@ Sprint da 1–2 settimane, consegna entro i **primi di dicembre 2026**.
 
 - **CI** (`ci.yml`): su ogni PR verso `develop`/`main` controlla il nome del
   branch (`<tipo>/KCK-<n>-...`), formattazione, analisi statica, test con
-  coverage e build web. Una PR rossa non si mergia. Sui push in `develop`/`main`
+  coverage e build web. Verifica automaticamente una soglia minima di line
+  coverage del 75%, definita in `.github/workflows/ci.yml` ed eseguita tramite
+  `flutter test --coverage`. Una PR rossa non si mergia. Sui push in `develop`/`main`
   compila anche l'app Android (debug) e, se si tocca `supabase/`, esegue i test
   del database e delle Edge Functions.
 - **Release settimanale** (`release.yml`): **ogni mercoledi'** apre in automatico
