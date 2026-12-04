@@ -55,12 +55,18 @@ Future<void> avviaAppEAccedi(PatrolIntegrationTester $) async {
 }
 
 /// Apre dalla sezione Partite la card della fixture assegnata al TC.
+/// Apre dalla sezione Partite la card della fixture assegnata al TC.
 Future<void> apriPartitaDiProva(PatrolIntegrationTester $, String idTc) async {
   final String idPartita = idPartitaProva(idTc);
   await $('Partite').tap();
 
+  if (idTc == '3.2_2') {
+    await $(const Key('dashboard_filtro_disputate')).tap();
+  }
+
   final Finder partita = find.byKey(Key('dashboard_partita_$idPartita'));
-  await $(partita).waitUntilVisible(
+  await $(partita).scrollTo(
+    view: find.byKey(const Key('dashboard_partite')),
     description: 'Partita fixture per TC_$idTc visibile nella sezione Partite',
   );
   await $(partita).tap();
