@@ -91,7 +91,7 @@ Docker e la Supabase CLI (vedi "Alternativa: backend locale").
 Dalla radice del repo:
 
 ```bash
-patrol test --device emulator-5554 -t patrol_test/utenza/autenticazione_test.dart --dart-define-from-file=config.json --dart-define=KICKLY_TEST_EMAIL=<email> --dart-define=KICKLY_TEST_PASSWORD=<password>
+patrol test --device emulator-5554 -t patrol_test/utenza/tc_1_3_autenticazione_test.dart --dart-define-from-file=config.json --dart-define=KICKLY_TEST_EMAIL=<email> --dart-define=KICKLY_TEST_PASSWORD=<password>
 ```
 
 `--device` serve quando sono collegati piu' dispositivi (sul Mac ci sono sempre
@@ -103,7 +103,7 @@ anche `macos` e `chrome`): senza, Patrol chiede in modo interattivo quale usare.
 ## Dove stanno i test
 
 - Cartella: `patrol_test/<sottosistema>/` (stessi sottosistemi di
-  `lib/features/`), ad es. `patrol_test/utenza/autenticazione_test.dart`.
+  `lib/features/`), ad es. `patrol_test/utenza/tc_1_3_autenticazione_test.dart`.
 - Nome del test: come in `docs/test/README.md`, `tc_<g>_<f>_<n>_descrizione`
   (es. `tc_1_3_4_login_corretto_mostra_dashboard`), con preparazione ed esito
   atteso nei commenti.
