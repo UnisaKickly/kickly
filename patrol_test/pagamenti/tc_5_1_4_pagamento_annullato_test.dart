@@ -90,6 +90,24 @@ void main() {
     await $('Paga la quota').waitUntilVisible();
     await $('Paga la quota').tap();
     await $(InterfacciaPagamento).waitUntilVisible();
+
+    // Verifica che il termine sia valido prima di annullare: il comando di
+    // conferma deve essere abilitato e non deve apparire l'avviso di scadenza.
+    final Finder confermaEPaga = find.widgetWithText(
+      FilledButton,
+      'Conferma e paga',
+    );
+    expect($(confermaEPaga), findsOneWidget);
+    expect($.tester.widget<FilledButton>(confermaEPaga).onPressed, isNotNull);
+    expect(
+      $(find.textContaining('Il termine per il versamento è scaduto')),
+      findsNothing,
+    );
+    expect(
+      $(find.textContaining('la partita è stata annullata')),
+      findsNothing,
+    );
+
     await $('Annulla').tap();
     await $(const Key('dettaglio_partita_squadra')).waitUntilVisible();
     await $.pumpAndSettle();
