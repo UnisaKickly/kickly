@@ -69,19 +69,13 @@ void main() {
   patrolTest('tc_2_1_9_nome_duplicato_non_salva_modifica', ($) async {
     _verificaCredenziali(emailAdmin, passwordAdmin, 'amministratore');
     await _avviaEAccedi($, emailAdmin, passwordAdmin);
-    final String nomeDuplicato = _nomeUnivoco('Calcetto Giovedì Sera');
+    final String nomeEsistente = _nomeUnivoco('Calcetto Giovedì Sera');
     final String nomeDaModificare = _nomeUnivoco('Amici del Calcetto');
-    await _creaLega($, nomeDuplicato);
+    await _creaLega($, nomeEsistente);
     await _creaLega($, nomeDaModificare);
-    // Ricarica l'elenco dal backend dopo aver creato entrambe le leghe.
-    await _esci($);
-    await _accedi($, emailAdmin, passwordAdmin);
-    await _apriLeghe($);
-    await $(nomeDaModificare).tap();
-    await $(DashboardLega).waitUntilVisible();
     await _apriModifica($);
 
-    await $(const Key('form_lega_nome')).enterText(nomeDuplicato);
+    await $(const Key('form_lega_nome')).enterText(nomeEsistente);
     await $(const Key('form_lega_invia')).tap();
     await $(FormLega).waitUntilVisible();
 

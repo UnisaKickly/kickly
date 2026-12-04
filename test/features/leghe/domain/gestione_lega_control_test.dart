@@ -1,11 +1,13 @@
 // Test unitari di GestioneLegaControl per i test case di RF_LEG_1 e RF_LEG_2.
 // Input e oracoli derivano da C12_TCS, sez. 1.2.1 e 1.2.2.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kickly/core/persistence/supabase_client_provider.dart';
 import 'package:kickly/features/leghe/domain/gestione_lega_control.dart';
 import 'package:kickly/features/leghe/domain/lega.dart';
 import 'package:kickly/features/leghe/domain/lega_repository.dart';
 import 'package:kickly/features/partite/domain/gestione_partita_control.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Repository mockato per isolare il Control dalla persistenza.
 class _MockLegaRepository extends Mock implements LegaRepository {}
@@ -82,24 +84,25 @@ void main() {
     verifyNever(() => mockLegaRepository.createLega(any(), any()));
   });
 
-  // TC_2.1_1 (oracolo): il messaggio per il nome vuoto segnala i limiti da 1 a
-  // 30 caratteri (KCK-365).
-  test('tc_2_1_1_messaggio_nome_vuoto_indica_limiti_1_30', () async {
-    await expectLater(
-      control.creaLega(
-        nome: '',
-        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-        privacy: PrivacyLega.privata,
-        idGiocatore: idGiocatore,
-      ),
-      throwsA(
-        isA<DatiLegaNonValidiException>().having(
-          (exception) => exception.message,
-          'message',
-          allOf(contains('tra 1 e 30'), contains('caratteri')),
+  // TC_2.1_1 (oracolo): nome vuoto o oltre 30 caratteri indica i limiti TCS.
+  test('tc_2_1_1_messaggio_nome_fuori_limiti_indica_1_30', () async {
+    for (final nome in ['', List<String>.filled(31, 'x').join()]) {
+      await expectLater(
+        control.creaLega(
+          nome: nome,
+          tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+          privacy: PrivacyLega.privata,
+          idGiocatore: idGiocatore,
         ),
-      ),
-    );
+        throwsA(
+          isA<DatiLegaNonValidiException>().having(
+            (exception) => exception.message,
+            'message',
+            allOf(contains('tra 1 e 30'), contains('caratteri')),
+          ),
+        ),
+      );
+    }
   });
 
   // TC_2.1_2: il nome Calcetto Giovedì Sera è già registrato.
@@ -121,11 +124,19 @@ void main() {
     verifyNever(() => mockLegaRepository.createLega(any(), any()));
   });
 
-  // TC_2.1_2 (oracolo): il messaggio invita a scegliere un nome univoco
-  // (KCK-374).
+  // TC_2.1_2 (oracolo): il duplicato restituito da Supabase invita a scegliere
+  // un nome univoco (23505, KCK-374).
   test('tc_2_1_2_messaggio_nome_in_uso_invita_nome_univoco', () async {
+    var verificheNome = 0;
     when(() => mockLegaRepository.existsByNome(any()))
-        .thenAnswer((_) async => true);
+        .thenAnswer((_) async => verificheNome++ == 1);
+    when(() => mockLegaRepository.findByCodiceInvito(any()))
+        .thenAnswer((_) async => null);
+    final erroreDatabase = translateSupabaseError(
+      PostgrestException(message: 'duplicate key', code: '23505'),
+    );
+    when(() => mockLegaRepository.createLega(any(), any()))
+        .thenThrow(erroreDatabase);
 
     await expectLater(
       control.creaLega(
@@ -310,27 +321,28 @@ void main() {
     verifyNever(() => mockLegaRepository.updateLega(any()));
   });
 
-  // TC_2.1_8 (oracolo): anche in modifica il messaggio per il nome vuoto
-  // segnala i limiti da 1 a 30 caratteri (KCK-365).
-  test('tc_2_1_8_messaggio_nome_nuovo_vuoto_indica_limiti_1_30', () async {
+  // TC_2.1_8 (oracolo): nome vuoto o oltre 30 caratteri indica i limiti TCS.
+  test('tc_2_1_8_messaggio_nome_fuori_limiti_indica_1_30', () async {
     preparaModifica(amministratore: true);
 
-    await expectLater(
-      control.modificaDettagliLega(
-        idLega: idLega,
-        nome: '',
-        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-        privacy: PrivacyLega.privata,
-        idGiocatore: idGiocatore,
-      ),
-      throwsA(
-        isA<DatiLegaNonValidiException>().having(
-          (exception) => exception.message,
-          'message',
-          allOf(contains('tra 1 e 30'), contains('caratteri')),
+    for (final nome in ['', List<String>.filled(31, 'x').join()]) {
+      await expectLater(
+        control.modificaDettagliLega(
+          idLega: idLega,
+          nome: nome,
+          tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+          privacy: PrivacyLega.privata,
+          idGiocatore: idGiocatore,
         ),
-      ),
-    );
+        throwsA(
+          isA<DatiLegaNonValidiException>().having(
+            (exception) => exception.message,
+            'message',
+            allOf(contains('tra 1 e 30'), contains('caratteri')),
+          ),
+        ),
+      );
+    }
   });
 
   // TC_2.1_9: il nuovo nome Calcetto Giovedì Sera appartiene già a un'altra lega.
@@ -353,12 +365,16 @@ void main() {
     verifyNever(() => mockLegaRepository.updateLega(any()));
   });
 
-  // TC_2.1_9 (oracolo): anche in modifica il messaggio invita a scegliere un
-  // nome univoco (KCK-374).
+  // TC_2.1_9 (oracolo): il duplicato restituito da Supabase invita a scegliere
+  // un nome univoco (23505, KCK-374).
   test('tc_2_1_9_messaggio_nome_in_uso_invita_nome_univoco', () async {
     preparaModifica(amministratore: true);
     when(() => mockLegaRepository.existsByNome(any()))
-        .thenAnswer((_) async => true);
+        .thenAnswer((_) async => false);
+    final erroreDatabase = translateSupabaseError(
+      PostgrestException(message: 'duplicate key', code: '23505'),
+    );
+    when(() => mockLegaRepository.updateLega(any())).thenThrow(erroreDatabase);
 
     await expectLater(
       control.modificaDettagliLega(

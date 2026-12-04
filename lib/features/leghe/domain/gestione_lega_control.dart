@@ -678,11 +678,7 @@ class GestioneLegaControl {
     // Si contano i caratteri (rune), non le unita' UTF-16: una lettera
     // accentata o un'emoji valgono un carattere.
     if (nome.runes.length > lunghezzaMassimaNome) {
-      throw DatiLegaNonValidiException(
-        DatiLegaNonValidiException.nome,
-        messaggio:
-            'Il nome puo\' avere al massimo $lunghezzaMassimaNome caratteri',
-      );
+      throw DatiLegaNonValidiException(DatiLegaNonValidiException.nome);
     }
     if (tipologiaMatch == null ||
         !TipologiaMatch.valori.contains(tipologiaMatch)) {

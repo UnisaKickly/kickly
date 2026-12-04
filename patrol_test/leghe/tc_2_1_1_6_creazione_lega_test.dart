@@ -29,9 +29,9 @@ void main() {
     await $(const Key('vista_leghe_crea')).tap();
     await $(const Key('form_lega_nome')).waitUntilVisible();
     await $(const Key('form_lega_nome')).enterText('');
-    await $(const Key('form_lega_invia')).tap();
-    await $(FormLega).waitUntilVisible();
+    await _inviaConTastoDone($);
 
+    await $(find.textContaining('1 e 30 caratteri')).waitUntilVisible();
     expect(find.textContaining('1 e 30 caratteri'), findsOneWidget);
     expect($(DashboardLega), findsNothing);
   });
@@ -48,9 +48,9 @@ void main() {
     await $(const Key('vista_leghe_crea')).tap();
     await $(const Key('form_lega_nome')).waitUntilVisible();
     await $(const Key('form_lega_nome')).enterText(nome);
-    await $(const Key('form_lega_invia')).tap();
-    await $(FormLega).waitUntilVisible();
+    await _inviaConTastoDone($);
 
+    await $(find.textContaining('univoc')).waitUntilVisible();
     expect(find.textContaining('univoc'), findsOneWidget);
     expect($(DashboardLega), findsNothing);
   });
@@ -131,6 +131,12 @@ void main() {
     await $(DashboardLega).waitUntilVisible();
     expect($(nome), findsOneWidget);
   });
+}
+
+/// Simula l'azione Done della tastiera sul campo nome.
+Future<void> _inviaConTastoDone(PatrolIntegrationTester $) async {
+  await $.tester.testTextInput.receiveAction(TextInputAction.done);
+  await $.tester.pumpAndSettle();
 }
 
 /// Interrompe il test subito se mancano le credenziali passate da riga di comando.
