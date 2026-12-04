@@ -160,12 +160,14 @@ Future<void> _apriLeghe(PatrolIntegrationTester $) async {
   await $(const Key('vista_leghe_crea')).waitUntilVisible();
 }
 
-/// Crea una lega privata dalla UI e restituisce il codice visualizzato in dashboard.
+/// Crea una lega privata selezionando formato e privacy e restituisce il codice.
 Future<String> _creaLega(PatrolIntegrationTester $, String nome) async {
   await _apriLeghe($);
   await $(const Key('vista_leghe_crea')).tap();
   await $(const Key('form_lega_nome')).waitUntilVisible();
   await $(const Key('form_lega_nome')).enterText(nome);
+  await $(const Key('form_lega_formato_5v5')).tap();
+  await $(const Key('form_lega_privacy_privata')).tap();
   await $(const Key('form_lega_invia')).tap();
   await $(DashboardLega).waitUntilVisible();
   await $(nome).waitUntilVisible();

@@ -55,6 +55,43 @@ void main() {
     expect($(DashboardLega), findsNothing);
   });
 
+  // TC_2.1_3: senza una tipologia selezionata la creazione viene rifiutata.
+  patrolTest('tc_2_1_3_tipologia_non_selezionata_blocca_creazione', ($) async {
+    _verificaCredenziali();
+    await _avviaEAccedi($, emailAdmin, passwordAdmin);
+    await _apriLeghe($);
+    await $(const Key('vista_leghe_crea')).tap();
+    await $(const Key('form_lega_nome')).waitUntilVisible();
+    await $(const Key('form_lega_nome'))
+        .enterText(_nomeUnivoco('Amici del Calcetto'));
+    await $(const Key('form_lega_privacy_privata')).tap();
+    await $(const Key('form_lega_invia')).tap();
+    await $(FormLega).waitUntilVisible();
+
+    expect(find.text('Scegli una tipologia di match valida'), findsOneWidget);
+    expect($(DashboardLega), findsNothing);
+  });
+
+  // TC_2.1_4: senza una privacy selezionata la creazione viene rifiutata.
+  patrolTest('tc_2_1_4_privacy_non_selezionata_blocca_creazione', ($) async {
+    _verificaCredenziali();
+    await _avviaEAccedi($, emailAdmin, passwordAdmin);
+    await _apriLeghe($);
+    await $(const Key('vista_leghe_crea')).tap();
+    await $(const Key('form_lega_nome')).waitUntilVisible();
+    await $(const Key('form_lega_nome'))
+        .enterText(_nomeUnivoco('Amici del Calcetto'));
+    await $(const Key('form_lega_formato_5v5')).tap();
+    await $(const Key('form_lega_invia')).tap();
+    await $(FormLega).waitUntilVisible();
+
+    expect(
+      find.text("Scegli se la lega e' Pubblica o Privata"),
+      findsOneWidget,
+    );
+    expect($(DashboardLega), findsNothing);
+  });
+
   // TC_2.1_5: la lega privata viene creata, il creatore è ADMIN e i codici
   // d'invito mostrati per due leghe distinte non coincidono.
   patrolTest('tc_2_1_5_creazione_privata_genera_invito', ($) async {
@@ -72,6 +109,27 @@ void main() {
       _nomeUnivoco('Amici del Calcetto'),
     );
     expect(secondoCodice, isNot(primoCodice));
+  });
+
+  // TC_2.1_6: la lega pubblica è creata e la ricerca deve permettere
+  // di trovarla e aprirla senza usare il codice d'invito.
+  patrolTest('tc_2_1_6_creazione_lega_pubblica', ($) async {
+    _verificaCredenziali();
+    await _avviaEAccedi($, emailAdmin, passwordAdmin);
+
+    final String nome = _nomeUnivoco('Calcio Aperto Salerno');
+    final String codiceInvito = await _creaLega($, nome, pubblica: true);
+    expect($('ADMIN'), findsOneWidget);
+    expect(codiceInvito, matches(RegExp(r'^[A-HJ-NP-Z2-9]{8}$')));
+
+    await _apriLeghe($);
+    final Finder ricercaLeghePubbliche = find.text('Cerca leghe pubbliche');
+    expect(ricercaLeghePubbliche, findsOneWidget);
+    await $(ricercaLeghePubbliche).tap();
+    await $(nome).waitUntilVisible();
+    await $(nome).tap();
+    await $(DashboardLega).waitUntilVisible();
+    expect($(nome), findsOneWidget);
   });
 }
 
@@ -121,12 +179,20 @@ Future<void> _apriLeghe(PatrolIntegrationTester $) async {
   await $(const Key('vista_leghe_crea')).waitUntilVisible();
 }
 
-/// Crea una lega privata dalla UI e restituisce il codice visualizzato in dashboard.
-Future<String> _creaLega(PatrolIntegrationTester $, String nome) async {
+/// Crea una lega privata (o pubblica se richiesto) e restituisce il codice mostrato.
+Future<String> _creaLega(
+  PatrolIntegrationTester $,
+  String nome, {
+  bool pubblica = false,
+}) async {
   await _apriLeghe($);
   await $(const Key('vista_leghe_crea')).tap();
   await $(const Key('form_lega_nome')).waitUntilVisible();
   await $(const Key('form_lega_nome')).enterText(nome);
+  await $(const Key('form_lega_formato_5v5')).tap();
+  await $(
+    Key(pubblica ? 'form_lega_privacy_pubblica' : 'form_lega_privacy_privata'),
+  ).tap();
   await $(const Key('form_lega_invia')).tap();
   await $(DashboardLega).waitUntilVisible();
   await $(nome).waitUntilVisible();
