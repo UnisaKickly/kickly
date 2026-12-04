@@ -98,7 +98,12 @@ class DatiLegaNonValidiException extends AppException {
 class NomeLegaGiaInUsoException extends AppException {
   /// Crea l'errore con il messaggio di E1.
   NomeLegaGiaInUsoException({super.originalError, super.stackTrace})
-    : super(message: 'Nome lega gia\' in uso', code: 'nome_lega_in_uso');
+    : super(
+        // Oracolo di TC_2.1_2 e TC_2.1_9: il messaggio invita a scegliere un
+        // nome univoco; resta il testo di E1 «Nome lega gia' in uso».
+        message: 'Nome lega gia\' in uso: scegli un nome univoco',
+        code: 'nome_lega_in_uso',
+      );
 
   /// Campo del modulo da evidenziare (sempre il nome).
   String get campo => DatiLegaNonValidiException.nome;

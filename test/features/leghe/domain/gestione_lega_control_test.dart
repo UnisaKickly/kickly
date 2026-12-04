@@ -121,6 +121,29 @@ void main() {
     verifyNever(() => mockLegaRepository.createLega(any(), any()));
   });
 
+  // TC_2.1_2 (oracolo): il messaggio invita a scegliere un nome univoco
+  // (KCK-374).
+  test('tc_2_1_2_messaggio_nome_in_uso_invita_nome_univoco', () async {
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => true);
+
+    await expectLater(
+      control.creaLega(
+        nome: 'Calcetto Giovedì Sera',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<NomeLegaGiaInUsoException>().having(
+          (exception) => exception.message,
+          'message',
+          contains('univoc'),
+        ),
+      ),
+    );
+  });
+
   // TC_2.1_3: nessuna tipologia di match è stata selezionata.
   test('tc_2_1_3_tipologia_match_non_selezionata_blocca_creazione', () async {
     when(() => mockLegaRepository.existsByNome(any()))
@@ -328,6 +351,31 @@ void main() {
     );
 
     verifyNever(() => mockLegaRepository.updateLega(any()));
+  });
+
+  // TC_2.1_9 (oracolo): anche in modifica il messaggio invita a scegliere un
+  // nome univoco (KCK-374).
+  test('tc_2_1_9_messaggio_nome_in_uso_invita_nome_univoco', () async {
+    preparaModifica(amministratore: true);
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => true);
+
+    await expectLater(
+      control.modificaDettagliLega(
+        idLega: idLega,
+        nome: 'Calcetto Giovedì Sera',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<NomeLegaGiaInUsoException>().having(
+          (exception) => exception.message,
+          'message',
+          contains('univoc'),
+        ),
+      ),
+    );
   });
 
   // TC_2.1_10: l'amministratore salva un nome nuovo non ancora registrato.
