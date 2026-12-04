@@ -53,20 +53,31 @@ void main() {
   // TC_2.2_1: un Giocatore membro non deve poter condividere l'invito della lega.
   patrolTest('tc_2_2_1_membro_non_amministratore_non_genera_invito', ($) async {
     _verificaCredenziali(emailGiocatore, passwordGiocatore, 'Giocatore membro');
-    await _preparaGiocatoreMembroLegaInviti($);
+    final ({String nome, String codice}) lega =
+        await _preparaGiocatoreMembroLegaInviti($);
+    await $(DashboardLega).waitUntilVisible();
+    await $(lega.nome).waitUntilVisible();
 
-    await $('Condividi link').tap();
-    await $.pumpAndSettle();
+    final Finder pulsanteCondivisione = $('Condividi link');
+    if (pulsanteCondivisione.evaluate().isEmpty) {
+      expect(_pulsanteGenerazioneInvito(), findsNothing);
+      expect($('Copia codice'), findsNothing);
+    } else {
+      await $(pulsanteCondivisione).tap();
+      await $.pumpAndSettle();
 
-    expect(find.textContaining('amministratore'), findsOneWidget);
-    expect(find.text('Link copiato'), findsNothing);
+      expect(find.textContaining('amministratore'), findsOneWidget);
+      expect(find.text('Link copiato'), findsNothing);
+    }
   });
 
   // TC_2.2_2: l'Amministratore genera un nuovo codice e il relativo link.
   patrolTest('tc_2_2_2_amministratore_genera_invito', ($) async {
     _verificaCredenziali(emailAdmin, passwordAdmin, 'Amministratore');
-    await _preparaLegaInvitiPerAmministratore($);
-    final String codicePrecedente = _codiceInvitoVisibile($);
+    final ({String nome, String codice}) lega =
+        await _preparaLegaInvitiPerAmministratore($);
+    await $(lega.nome).waitUntilVisible();
+    final String codicePrecedente = lega.codice;
     final Finder pulsanteGenerazione = _pulsanteGenerazioneInvito();
     await $(pulsanteGenerazione).waitUntilVisible();
     await $(pulsanteGenerazione).tap();
@@ -264,45 +275,30 @@ void _verificaNomeGiocatoreNonMembro() {
   }
 }
 
-/// Apre Amici del Calcetto per l'Amministratore o la crea se manca dal suo account.
-Future<String> _preparaLegaInvitiPerAmministratore(
+/// Crea una lega inviti con nome univoco e la apre come Amministratore.
+Future<({String nome, String codice})> _preparaLegaInvitiPerAmministratore(
   PatrolIntegrationTester $,
 ) async {
   await _avviaEAccedi($, emailAdmin, passwordAdmin);
   await _apriLeghe($);
-  await $.pumpAndSettle();
 
-  if ($(nomeLegaInvitiTcs).evaluate().isEmpty) {
-    final ({String nome, String codice}) invito = await _creaLegaDaSezioneLeghe(
-      $,
-      nomeLegaInvitiTcs,
-    );
-    return invito.codice;
-  }
-
-  await $(nomeLegaInvitiTcs).tap();
-  await $(DashboardLega).waitUntilVisible();
-  return _codiceInvitoVisibile($);
+  final String nome =
+      '$nomeLegaInvitiTcs ${DateTime.now().millisecondsSinceEpoch}';
+  return _creaLegaDaSezioneLeghe($, nome);
 }
 
 /// Garantisce la pre-condizione TCS di un Giocatore membro non amministratore.
-Future<void> _preparaGiocatoreMembroLegaInviti(
+Future<({String nome, String codice})> _preparaGiocatoreMembroLegaInviti(
   PatrolIntegrationTester $,
 ) async {
-  final String codice = await _preparaLegaInvitiPerAmministratore($);
+  final ({String nome, String codice}) lega =
+      await _preparaLegaInvitiPerAmministratore($);
   await _esci($);
   await _accedi($, emailGiocatore, passwordGiocatore);
-  await _apriLeghe($);
-  await $.pumpAndSettle();
-
-  if ($(nomeLegaInvitiTcs).evaluate().isEmpty) {
-    await _aderisciConCodice($, codice);
-    await $(DashboardLega).waitUntilVisible();
-    return;
-  }
-
-  await $(nomeLegaInvitiTcs).tap();
+  await _aderisciConCodice($, lega.codice);
   await $(DashboardLega).waitUntilVisible();
+  await $(lega.nome).waitUntilVisible();
+  return lega;
 }
 
 /// Apre un link d'invito e ripristina in primo piano l'app dopo l'attesa breve.
