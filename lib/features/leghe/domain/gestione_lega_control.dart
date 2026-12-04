@@ -250,22 +250,27 @@ class GestioneLegaControl {
 
   /// Registra una nuova lega e ne nomina amministratore chi la crea.
   ///
-  /// [tipologiaMatch] e' uno dei valori di [TipologiaMatch] e [privacy] uno
-  /// dei valori di [PrivacyLega]. Restituisce la lega salvata, con il codice
-  /// d'invito univoco e la sua scadenza, che la GUI mostra nella
-  /// DashboardLega (passo 4). Una lega pubblica (A1) e' visibile nella ricerca
-  /// globale tramite LegaRepository.findPubbliche().
+  /// [tipologiaMatch] e [privacy] sono nulli se non selezionati; quando
+  /// presenti, devono appartenere rispettivamente a [TipologiaMatch] e
+  /// [PrivacyLega]. Restituisce la lega salvata, con il codice d'invito
+  /// univoco e la sua scadenza, che la GUI mostra nella DashboardLega
+  /// (passo 4). Una lega pubblica (A1) e' visibile nella ricerca globale
+  /// tramite LegaRepository.findPubbliche().
   /// Lancia [DatiLegaNonValidiException] se un dato non e' valido e
   /// [NomeLegaGiaInUsoException] se il nome e' gia' usato (E1); gli altri
   /// errori (es. rete) arrivano come AppException del repository.
   Future<Lega> creaLega({
     required String nome,
-    required String tipologiaMatch,
-    required String privacy,
+    required String? tipologiaMatch,
+    required String? privacy,
     required String idGiocatore,
   }) async {
     final String nomePulito = nome.trim();
-    _validaDati(nomePulito, tipologiaMatch, privacy);
+    final ({String tipologiaMatch, String privacy}) datiValidi = _validaDati(
+      nomePulito,
+      tipologiaMatch,
+      privacy,
+    );
 
     if (await _legaRepository.existsByNome(nomePulito)) {
       throw NomeLegaGiaInUsoException();
@@ -280,8 +285,8 @@ class GestioneLegaControl {
       final Lega nuovaLega = Lega(
         id: '',
         nome: nomePulito,
-        tipologiaMatch: tipologiaMatch,
-        privacy: privacy,
+        tipologiaMatch: datiValidi.tipologiaMatch,
+        privacy: datiValidi.privacy,
         codiceInvito: codiceInvito,
         scadenzaCodiceInvito: _orologio().add(durataCodiceInvito),
       );
@@ -323,12 +328,16 @@ class GestioneLegaControl {
   Future<Lega> modificaDettagliLega({
     required String idLega,
     required String nome,
-    required String tipologiaMatch,
-    required String privacy,
+    required String? tipologiaMatch,
+    required String? privacy,
     required String idGiocatore,
   }) async {
     final String nomePulito = nome.trim();
-    _validaDati(nomePulito, tipologiaMatch, privacy);
+    final ({String tipologiaMatch, String privacy}) datiValidi = _validaDati(
+      nomePulito,
+      tipologiaMatch,
+      privacy,
+    );
 
     final Lega? legaAttuale = await _legaRepository.findById(idLega);
     if (legaAttuale == null) {
@@ -351,8 +360,8 @@ class GestioneLegaControl {
     final Lega legaModificata = Lega(
       id: legaAttuale.id,
       nome: nomePulito,
-      tipologiaMatch: tipologiaMatch,
-      privacy: privacy,
+      tipologiaMatch: datiValidi.tipologiaMatch,
+      privacy: datiValidi.privacy,
       codiceInvito: legaAttuale.codiceInvito,
       scadenzaCodiceInvito: legaAttuale.scadenzaCodiceInvito,
     );
@@ -650,7 +659,11 @@ class GestioneLegaControl {
   /// Controlla i dati del modulo nell'ordine dei campi di FormLega.
   ///
   /// Si ferma al primo campo non valido, cosi' la GUI evidenzia quello.
-  void _validaDati(String nome, String tipologiaMatch, String privacy) {
+  ({String tipologiaMatch, String privacy}) _validaDati(
+    String nome,
+    String? tipologiaMatch,
+    String? privacy,
+  ) {
     if (nome.isEmpty) {
       throw DatiLegaNonValidiException(DatiLegaNonValidiException.nome);
     }
@@ -663,14 +676,16 @@ class GestioneLegaControl {
             'Il nome puo\' avere al massimo $lunghezzaMassimaNome caratteri',
       );
     }
-    if (!TipologiaMatch.valori.contains(tipologiaMatch)) {
+    if (tipologiaMatch == null ||
+        !TipologiaMatch.valori.contains(tipologiaMatch)) {
       throw DatiLegaNonValidiException(
         DatiLegaNonValidiException.tipologiaMatch,
       );
     }
-    if (!PrivacyLega.valori.contains(privacy)) {
+    if (privacy == null || !PrivacyLega.valori.contains(privacy)) {
       throw DatiLegaNonValidiException(DatiLegaNonValidiException.privacy);
     }
+    return (tipologiaMatch: tipologiaMatch, privacy: privacy);
   }
 
   /// Genera un codice d'invito che nessun'altra lega usa (passo 4: "codice
