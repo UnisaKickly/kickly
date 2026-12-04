@@ -9,8 +9,14 @@
 //
 // Ordine delle chiamate (non c'e' un sequence diagram per il Gestore):
 // - Home: DashboardGestore -> RegistrazioneControl.accountAutenticato (nome e
-//   account di pagamento), GestioneCampiControl.visualizzaCampiGestore e
-//   GestioneTransazioniControl.riepilogoAccrediti;
+//   account di pagamento), GestioneCampiControl.visualizzaCampiGestore,
+//   GestioneTransazioniControl.riepilogoAccrediti e
+//   GestionePartitaControl.visualizzaPrenotazioniGestore (prossime
+//   prenotazioni);
+// - Prenotazioni e accrediti: DashboardGestore ->
+//   GestionePartitaControl.visualizzaPrenotazioniGestore e
+//   GestioneTransazioniControl.riepilogoAccrediti (ogni prenotazione e'
+//   abbinata al proprio accredito tramite `Transazione.prenotazioneId`);
 // - "Collega account": DashboardGestore ->
 //   GestioneTransazioniControl.avviaCollegamentoAccount -> GatewayPagamenti
 //   (Edge Function `pagamenti`, azione onboarding_gestore) -> URL aperto in
@@ -31,6 +37,7 @@ import '../../../core/provider/gestione_transazioni_provider.dart';
 import '../../../core/provider/registrazione_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
 import '../../pagamenti/domain/transazione.dart';
+import '../../partite/domain/prenotazione.dart';
 import '../../utenza/domain/account.dart';
 import '../../utenza/domain/gestore_campo.dart';
 import '../domain/campo.dart';
@@ -80,6 +87,30 @@ class DashboardGestore extends StatelessWidget {
   }
 }
 
+/// Ricarica i dati quando la scheda torna visibile.
+///
+/// La shell del Gestore mantiene in vita le schede gia' aperte (come quella
+/// del Giocatore): senza questo, dopo aver modificato un campo la Home e
+/// "Prenotazioni" continuerebbero a mostrare i valori vecchi. Una scheda non
+/// selezionata e' sotto un `TickerMode` disattivato: quando torna attivo si
+/// rileggono i dati senza mostrare di nuovo il caricamento.
+mixin _RicaricaQuandoVisibile<T extends StatefulWidget> on State<T> {
+  bool _eraVisibile = true;
+
+  /// Rilegge i dati senza sostituire la schermata con il caricamento.
+  Future<void> ricaricaInSilenzio();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool visibile = TickerMode.valuesOf(context).enabled;
+    if (visibile && !_eraVisibile) {
+      ricaricaInSilenzio();
+    }
+    _eraVisibile = visibile;
+  }
+}
+
 /// Importo in euro con notazione italiana.
 String _euro(double importo) =>
     '€ ${importo.toStringAsFixed(2).replaceAll('.', ',')}';
@@ -94,6 +125,42 @@ const List<String> _nomiGiorni = [
   'Sabato',
   'Domenica',
 ];
+
+/// Prenotazione di un campo del Gestore con inizio e fine dello slot, come la
+/// restituisce GestionePartitaControl.visualizzaPrenotazioniGestore.
+typedef _VocePrenotazione = ({
+  Campo campo,
+  Prenotazione prenotazione,
+  DateTime inizio,
+  DateTime fine,
+});
+
+/// Giorno e ora di inizio dello slot, es. "Giovedì 29 · 21:00" (o con il
+/// giorno abbreviato, "Gio 29 · 21:00").
+String _quando(DateTime inizio, {bool breve = false}) {
+  final DateTime locale = inizio.toLocal();
+  final String giorno = _nomiGiorni[locale.weekday - 1];
+  return '${breve ? giorno.substring(0, 3) : giorno} ${locale.day} · '
+      '${_hhmm(locale.hour * 60 + locale.minute)}';
+}
+
+/// Durata dello slot in minuti.
+int _minuti(_VocePrenotazione voce) =>
+    voce.fine.difference(voce.inizio).inMinutes;
+
+/// Etichetta dello stato del blocco della prenotazione (UI_GES_2).
+String _etichettaStato(String statoBlocco) => switch (statoBlocco) {
+  StatoBlocco.confermato => 'CONFERMATA',
+  StatoBlocco.bloccato => 'QUOTE IN CORSO',
+  _ => 'ANNULLATA',
+};
+
+/// Colore dello stato del blocco: accento se confermata, errore se annullata.
+Color _coloreStato(String statoBlocco) => switch (statoBlocco) {
+  StatoBlocco.confermato => ColoriKickly.accento,
+  StatoBlocco.bloccato => ColoriKickly.testoSecondario,
+  _ => ColoriKickly.errore,
+};
 
 /// Minuti dalla mezzanotte come "HH:MM".
 String _hhmm(int minuti) =>
@@ -158,10 +225,12 @@ class _Home extends ConsumerStatefulWidget {
   ConsumerState<_Home> createState() => _HomeState();
 }
 
-class _HomeState extends ConsumerState<_Home> {
+class _HomeState extends ConsumerState<_Home>
+    with _RicaricaQuandoVisibile<_Home> {
   GestoreCampo? _gestore;
   List<Campo> _campi = const [];
   List<Transazione> _movimenti = const [];
+  List<_VocePrenotazione> _prenotazioni = const [];
   double _accreditato = 0;
   double _inAttesa = 0;
   bool _caricamento = true;
@@ -175,10 +244,14 @@ class _HomeState extends ConsumerState<_Home> {
     _carica();
   }
 
+  @override
+  Future<void> ricaricaInSilenzio() => _carica(silenzioso: true);
+
   /// Legge account, campi e accrediti del Gestore e aggiorna la schermata.
-  Future<void> _carica() async {
+  /// Con [silenzioso] i dati gia' mostrati restano visibili durante la lettura.
+  Future<void> _carica({bool silenzioso = false}) async {
     setState(() {
-      _caricamento = true;
+      _caricamento = !silenzioso;
       _errore = null;
     });
     try {
@@ -200,10 +273,14 @@ class _HomeState extends ConsumerState<_Home> {
       final riepilogo = await ref
           .read(gestioneTransazioniControlProvider)
           .riepilogoAccrediti(id);
+      final prenotazioni = await ref
+          .read(gestionePartitaControlProvider)
+          .visualizzaPrenotazioniGestore(id);
       if (!mounted) return;
       setState(() {
         _gestore = account is GestoreCampo ? account : null;
         _campi = campi;
+        _prenotazioni = prenotazioni;
         _movimenti = riepilogo.movimenti;
         _accreditato = riepilogo.totaleAccreditato;
         _inAttesa = riepilogo.totaleInAttesa;
@@ -297,6 +374,8 @@ class _HomeState extends ConsumerState<_Home> {
               ),
             ],
           ),
+          _titoloSezione(context, 'PROSSIME PRENOTAZIONI'),
+          ..._prossimePrenotazioni(context),
           _titoloSezione(context, 'ULTIMI ACCREDITI'),
           if (_movimenti.isEmpty)
             Card(
@@ -382,6 +461,59 @@ class _HomeState extends ConsumerState<_Home> {
         ],
       ),
     );
+  }
+
+  /// Prenotazioni confermate di oggi (riga di riepilogo) e le prossime tre
+  /// non ancora finite e non annullate, in ordine di inizio (UI_GES_2).
+  List<Widget> _prossimePrenotazioni(BuildContext context) {
+    final DateTime adesso = DateTime.now();
+    final int oggi = _prenotazioni.where((_VocePrenotazione v) {
+      final DateTime inizio = v.inizio.toLocal();
+      return v.prenotazione.statoBlocco == StatoBlocco.confermato &&
+          inizio.year == adesso.year &&
+          inizio.month == adesso.month &&
+          inizio.day == adesso.day;
+    }).length;
+    final List<_VocePrenotazione> prossime = _prenotazioni
+        .where(
+          (_VocePrenotazione v) =>
+              v.prenotazione.statoBlocco != StatoBlocco.liberato &&
+              v.fine.isAfter(adesso),
+        )
+        .take(3)
+        .toList();
+    return [
+      Text(
+        oggi == 1
+            ? 'Oggi: 1 prenotazione confermata'
+            : 'Oggi: $oggi prenotazioni confermate',
+        key: const Key('dashboard_gestore_prenotazioni_oggi'),
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      const SizedBox(height: 8),
+      if (prossime.isEmpty)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              'Nessuna prenotazione in arrivo. Compariranno quando un '
+              'giocatore prenoterà uno dei tuoi campi.',
+              key: const Key('dashboard_gestore_nessuna_prenotazione'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        )
+      else
+        for (final _VocePrenotazione v in prossime) _CartaPrenotazione(voce: v),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          key: const Key('dashboard_gestore_tutte_prenotazioni'),
+          onPressed: () => context.go('/gestore/accrediti'),
+          child: const Text('Tutte le prenotazioni e gli accrediti'),
+        ),
+      ),
+    ];
   }
 
   /// Riquadro con un indicatore numerico.
@@ -860,8 +992,10 @@ class _Accrediti extends ConsumerStatefulWidget {
   ConsumerState<_Accrediti> createState() => _AccreditiState();
 }
 
-class _AccreditiState extends ConsumerState<_Accrediti> {
+class _AccreditiState extends ConsumerState<_Accrediti>
+    with _RicaricaQuandoVisibile<_Accrediti> {
   List<Transazione>? _movimenti;
+  List<_VocePrenotazione> _prenotazioni = const [];
   double _accreditato = 0;
   double _inAttesa = 0;
   String? _errore;
@@ -871,6 +1005,9 @@ class _AccreditiState extends ConsumerState<_Accrediti> {
     super.initState();
     _carica();
   }
+
+  @override
+  Future<void> ricaricaInSilenzio() => _carica();
 
   /// Legge il riepilogo degli accrediti dal Control.
   Future<void> _carica() async {
@@ -888,8 +1025,12 @@ class _AccreditiState extends ConsumerState<_Accrediti> {
       final riepilogo = await ref
           .read(gestioneTransazioniControlProvider)
           .riepilogoAccrediti(id);
+      final prenotazioni = await ref
+          .read(gestionePartitaControlProvider)
+          .visualizzaPrenotazioniGestore(id);
       if (!mounted) return;
       setState(() {
+        _prenotazioni = prenotazioni;
         _movimenti = riepilogo.movimenti;
         _accreditato = riepilogo.totaleAccreditato;
         _inAttesa = riepilogo.totaleInAttesa;
@@ -953,15 +1094,31 @@ class _AccreditiState extends ConsumerState<_Accrediti> {
             ),
           ),
           _titoloSezione(context, 'MOVIMENTI RECENTI'),
-          if (movimenti.isEmpty)
+          if (movimenti.isEmpty && _prenotazioni.isEmpty)
             Text(
               'Nessun movimento per ora.',
               key: const Key('dashboard_gestore_nessun_movimento'),
               style: Theme.of(context).textTheme.bodySmall,
             )
-          else
-            for (final Transazione t in movimenti)
+          else ...[
+            // Ogni prenotazione con il proprio accredito (dalla piu' recente).
+            for (final _VocePrenotazione v in _prenotazioni.reversed)
+              _RigaPrenotazione(
+                voce: v,
+                accredito: movimenti
+                    .where(
+                      (Transazione t) => t.prenotazioneId == v.prenotazione.id,
+                    )
+                    .firstOrNull,
+              ),
+            // Accrediti la cui prenotazione non e' leggibile: restano visibili.
+            for (final Transazione t in movimenti.where(
+              (Transazione t) => !_prenotazioni.any(
+                (_VocePrenotazione v) => v.prenotazione.id == t.prenotazioneId,
+              ),
+            ))
               _RigaAccredito(transazione: t),
+          ],
           const SizedBox(height: 12),
           Text(
             'Gli accrediti sono disposti dal fornitore di pagamento al netto '
@@ -969,6 +1126,131 @@ class _AccreditiState extends ConsumerState<_Accrediti> {
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Carta di una prenotazione della Home (UI_GES_2): giorno e ora, stato, campo,
+/// durata e netto per il Gestore.
+class _CartaPrenotazione extends StatelessWidget {
+  const _CartaPrenotazione({required this.voce});
+
+  final _VocePrenotazione voce;
+
+  @override
+  Widget build(BuildContext context) {
+    final String stato = voce.prenotazione.statoBlocco;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: Text(
+                    _quando(voce.inizio),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  _etichettaStato(stato),
+                  style: TextStyle(
+                    color: _coloreStato(stato),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${voce.campo.nome} · ${_minuti(voce)} minuti',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 4),
+            Text('Netto per te: ${_euro(voce.prenotazione.nettoGestore)}'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Riga di una prenotazione in "Prenotazioni e accrediti" (UI_GES_4): slot,
+/// campo, stato dell'accredito e importo.
+///
+/// Con un [accredito] completato mostra "ACCREDITATO" e l'importo accreditato;
+/// senza accredito (quote ancora in corso o slot confermato in attesa di
+/// accredito) mostra "IN ATTESA" e il netto previsto; se lo slot e' liberato
+/// la prenotazione e' "ANNULLATA" a zero euro.
+class _RigaPrenotazione extends StatelessWidget {
+  const _RigaPrenotazione({required this.voce, this.accredito});
+
+  final _VocePrenotazione voce;
+  final Transazione? accredito;
+
+  @override
+  Widget build(BuildContext context) {
+    final Prenotazione p = voce.prenotazione;
+    final Transazione? a = accredito;
+    final String etichetta;
+    final Color colore;
+    final double importo;
+    final String dettaglio;
+    if (p.statoBlocco == StatoBlocco.liberato) {
+      etichetta = 'ANNULLATA';
+      colore = ColoriKickly.errore;
+      importo = 0;
+      dettaglio = 'Slot liberato';
+    } else if (a != null && a.stato == StatoTransazione.completata) {
+      etichetta = 'ACCREDITATO';
+      colore = ColoriKickly.accento;
+      importo = a.importo;
+      dettaglio = 'Partita confermata';
+    } else if (a != null && a.stato == StatoTransazione.fallita) {
+      etichetta = 'NON RIUSCITO';
+      colore = ColoriKickly.errore;
+      importo = a.importo;
+      dettaglio = 'Partita confermata';
+    } else {
+      etichetta = 'IN ATTESA';
+      colore = ColoriKickly.testoSecondario;
+      importo = p.nettoGestore;
+      dettaglio = p.statoBlocco == StatoBlocco.confermato
+          ? 'Partita confermata'
+          : 'Quote in corso';
+    }
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        title: Text(
+          '${_quando(voce.inizio, breve: true)} · ${voce.campo.nome}',
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          '$dettaglio · ${_minuti(voce)} minuti',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        trailing: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              _euro(importo),
+              style: TextStyle(color: colore, fontWeight: FontWeight.w700),
+            ),
+            Text(etichetta, style: TextStyle(color: colore, fontSize: 12)),
+          ],
+        ),
       ),
     );
   }
