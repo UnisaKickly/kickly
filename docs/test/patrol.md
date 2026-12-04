@@ -50,8 +50,8 @@ Docker e la Supabase CLI (vedi "Alternativa: backend locale").
    mai scritte in documenti, ticket o commit.
 
 4. Account di test: alcuni TC richiedono un account gia' esistente. Per
-   `TC_1.3_4` serve un Giocatore `marco.rossi@gmail.com` / `Kickly2026` con
-   onboarding completato (pre-condizione della TCS). Va creato **una sola
+   `TC_1.3_4` serve un Giocatore con email e password della pre-condizione del
+   TC in `C12_TCS.md` (dati fittizi della TCS) e onboarding completato. Va creato **una sola
    volta** sul progetto online, con le stesse chiamate che fa l'app
    (`SupabaseAccountRepository`), usando solo la chiave anon e il token
    dell'utente (mai la service_role):
@@ -91,13 +91,14 @@ Docker e la Supabase CLI (vedi "Alternativa: backend locale").
 Dalla radice del repo:
 
 ```bash
-patrol test --device emulator-5554 -t patrol_test/utenza/autenticazione_test.dart --dart-define-from-file=config.json --dart-define=KICKLY_TEST_EMAIL=marco.rossi@gmail.com --dart-define=KICKLY_TEST_PASSWORD=Kickly2026
+patrol test --device emulator-5554 -t patrol_test/utenza/autenticazione_test.dart --dart-define-from-file=config.json --dart-define=KICKLY_TEST_EMAIL=<email> --dart-define=KICKLY_TEST_PASSWORD=<password>
 ```
 
 `--device` serve quando sono collegati piu' dispositivi (sul Mac ci sono sempre
 anche `macos` e `chrome`): senza, Patrol chiede in modo interattivo quale usare.
-Le credenziali dell'account di test si passano con `--dart-define` e non stanno
-nel codice; se mancano il test fallisce con un messaggio che spiega il comando.
+`<email>` e `<password>` sono quelle della pre-condizione del TC in
+`C12_TCS.md`. Le credenziali dell'account di test si passano con
+`--dart-define` e non stanno nel codice del test; se mancano il test fallisce con un messaggio che spiega il comando.
 
 ## Dove stanno i test
 
@@ -182,6 +183,13 @@ Data: 04/12/2026.
   |---|---|---|---|---|
   | 1 | 1/1 verde | 3,7 s | 48 s | 67 s |
   | 2 | 1/1 verde | 3,5 s | 30 s | 41 s |
+| 3, dopo la revisione del tester | 1/1 verde | - | 23 s | 36 s |
+
+  Dopo la revisione del tester l'oracolo e' piu' preciso: il test verifica
+  che l'app parta dalla schermata iniziale (utente non autenticato), che
+  compaia la Home della dashboard con la card del Giocatore «Marco Rossi»
+  (UI_6), che la schermata di accesso sparisca e che il token di sessione sia
+  salvato nel Secure Storage.
 
 - `dart format .`, `flutter analyze` e `flutter test` restano verdi.
 - Esito: **GO**. Patrol 4.12 con patrol_cli 4.10 funziona con Flutter 3.47.0
@@ -195,8 +203,6 @@ Data: 04/12/2026.
   dispositivo in modo interattivo.
 - Il test avvia l'app chiamando `main()`, anche se la documentazione di Patrol
   consiglia `$.pumpWidget()`: funziona e non richiede modifiche a `lib/`.
-- `patrol_test/test_bundle.dart` viene generato a ogni esecuzione e non e'
-  committato; la documentazione di Patrol consiglia di metterlo in
-  `.gitignore` (da decidere in un ticket a parte, `.gitignore` non e' stato
-  modificato).
+- `patrol_test/test_bundle.dart` viene generato a ogni esecuzione: come
+  consiglia la documentazione di Patrol, e' stato aggiunto a `.gitignore`.
 - Account di test creato a mano dall'app (vedi "Preparazione").
