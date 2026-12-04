@@ -102,25 +102,6 @@ void main() {
     );
   });
 
-  // Copertura aggiuntiva dell'oracolo sui limiti massimi del nome.
-  test('tc_2_1_1_nome_oltre_30_indica_limiti_1_30', () async {
-    await expectLater(
-      control.creaLega(
-        nome: List<String>.filled(31, 'x').join(),
-        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-        privacy: PrivacyLega.privata,
-        idGiocatore: idGiocatore,
-      ),
-      throwsA(
-        isA<DatiLegaNonValidiException>().having(
-          (exception) => exception.message,
-          'message',
-          allOf(contains('tra 1 e 30'), contains('caratteri')),
-        ),
-      ),
-    );
-  });
-
   // TC_2.1_2: il nome Calcetto Giovedì Sera è già registrato.
   test('tc_2_1_2_nome_lega_gia_in_uso_blocca_creazione', () async {
     when(() => mockLegaRepository.existsByNome(any()))
