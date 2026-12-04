@@ -224,7 +224,7 @@ String nomeUnivoco(String base) {
 
 /// Oracolo comune di TC_2.2_5 e TC_2.2_8: l'avviso «già membro» compare (UI
 /// del modulo di adesione) e dice a quale lega l'utente appartiene già, come
-/// scrive la TCS («appartiene già alla lega "<nome>"»). Se il testo non
+/// scrive la TCS («appartiene già alla lega «nome della lega»»). Se il testo non
 /// nomina la lega il test fallisce: è un difetto dell'app da segnalare in un
 /// Bug, non si cambia l'oracolo.
 void verificaAvvisoGiaMembro(PatrolIntegrationTester $, String nomeLega) {
