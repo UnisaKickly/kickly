@@ -930,6 +930,17 @@ SELECT lives_ok(
     $$UPDATE public.partita SET stato = 'Annullata' WHERE id = '20400000-0000-4000-8000-000000000302'$$,
     'prenotazione: l''organizzatore annulla la partita prima di liberare lo slot'
 );
+-- KCK-366: il trigger partita_libera_slot_se_annullata ha gia' liberato lo
+-- slot nella stessa transazione dell'annullamento. Per provare la policy D24
+-- si ricrea come fixture lo stato di una partita Annullata con lo slot ancora
+-- bloccato (l'annullamento interrotto a meta' descritto in KCK-366), poi si
+-- torna a impersonare l'organizzatore.
+RESET ROLE;
+UPDATE public.prenotazione
+   SET stato_blocco = 'bloccato', scadenza_blocco = '2026-12-09T18:00:00+00:00'
+ WHERE id = '20400000-0000-4000-8000-000000000402';
+SELECT pg_temp.imposta_jwt('20400000-0000-4000-8000-000000000001', 'authenticated');
+SET LOCAL ROLE authenticated;
 SELECT throws_ok(
     $$UPDATE public.prenotazione SET stato_blocco = 'liberato'
       WHERE id = '20400000-0000-4000-8000-000000000402'$$,

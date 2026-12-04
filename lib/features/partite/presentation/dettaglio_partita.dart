@@ -1020,10 +1020,18 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     );
   }
 
-  /// Mostra il pagamento solo per quote da versare in partite non terminali.
-  /// Lo nasconde quando la partita e' Annullata (anche se annullata da questa
-  /// schermata, [_partitaAnnullata]) o Conclusa, perche' in quegli stati non
-  /// si deve piu' proporre il versamento.
+  /// Mostra lo stato della quota del Giocatore e, se possibile, il pagamento.
+  ///
+  /// - quota `versata`: niente comando e indicazione «Quota già versata»
+  ///   (TC_5.1_2, UC_PAG_1);
+  /// - quota `da_versare` con `termineVersamento` passato: niente comando e
+  ///   indicazione della scadenza (TC_5.1_3, UC_PAG_1 A3), anche prima che il
+  ///   job del server annulli la partita (D6, ogni 5 minuti) e dopo
+  ///   l'annullamento;
+  /// - quota `da_versare` con termine valido: comando «Paga la quota», tranne
+  ///   se la partita e' Annullata (anche da questa schermata,
+  ///   [_partitaAnnullata]) o Conclusa, perche' in quegli stati non si deve
+  ///   piu' proporre il versamento.
   Widget _buildPulsantePagaQuota(BuildContext context) {
     if (_quotaGiocatore == null) {
       return const SizedBox.shrink();
@@ -1037,10 +1045,43 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
         }
         final quota = snapshot.data;
         final partita = widget.partita!;
-        if (quota == null ||
-            quota.statoVersamento != StatoVersamento.daVersare ||
-            _partitaAnnullata ||
+        if (quota == null) {
+          return const SizedBox.shrink();
+        }
+        if (quota.statoVersamento == StatoVersamento.versata &&
+            !_partitaAnnullata) {
+          return const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: Text(
+              'Quota già versata',
+              key: Key('dettaglio_partita_quota_versata'),
+              style: TextStyle(
+                color: ColoriKickly.testoSecondario,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          );
+        }
+        if (quota.statoVersamento != StatoVersamento.daVersare ||
             partita.stato == StatoPartita.conclusa) {
+          return const SizedBox.shrink();
+        }
+        if (DateTime.now().isAfter(quota.termineVersamento)) {
+          final String scadenza = _formattaDataOra(quota.termineVersamento);
+          final String conseguenza = _partitaAnnullata
+              ? ''
+              : ': la partita sarà annullata e le quote già versate saranno '
+                    'rimborsate';
+          return Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              'Il termine per il versamento è scaduto il $scadenza$conseguenza.',
+              key: const Key('dettaglio_partita_termine_scaduto'),
+              style: const TextStyle(color: ColoriKickly.errore),
+            ),
+          );
+        }
+        if (_partitaAnnullata) {
           return const SizedBox.shrink();
         }
 
