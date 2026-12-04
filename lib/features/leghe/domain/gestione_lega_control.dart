@@ -80,7 +80,10 @@ class DatiLegaNonValidiException extends AppException {
   static String _messaggioPer(String campo) {
     switch (campo) {
       case nome:
-        return 'Inserisci il nome della lega';
+        // Oracolo di TC_2.1_1 e TC_2.1_8: il messaggio per il nome vuoto deve
+        // citare i limiti ammessi (da 1 a 30 caratteri).
+        return 'Il nome della lega deve contenere tra 1 e '
+            '${GestioneLegaControl.lunghezzaMassimaNome} caratteri';
       case tipologiaMatch:
         return 'Scegli una tipologia di match valida';
       default:
