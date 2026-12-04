@@ -70,6 +70,15 @@ class _DashboardLegaState extends ConsumerState<DashboardLega> {
     _caricaDashboard();
   }
 
+  @override
+  /// Ricarica i dati quando la rotta riutilizza la dashboard con parametri nuovi.
+  void didUpdateWidget(covariant DashboardLega oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.idLega != widget.idLega || oldWidget.lega != widget.lega) {
+      _caricaDashboard();
+    }
+  }
+
   /// Legge la dashboard dal Control e memorizza lo stato da mostrare.
   ///
   /// Gli errori applicativi sono esposti con il relativo messaggio e possono

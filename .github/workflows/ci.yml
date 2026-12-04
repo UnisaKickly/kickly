@@ -41,6 +41,10 @@ concurrency:
 permissions:
   contents: read
 
+# Soglia minima di line coverage richiesta dal Test Plan (sezione 5).
+env:
+  MIN_COVERAGE: "75"
+
 # La versione di Flutter e' fissata in un solo posto: l'azione composita
 # .github/actions/setup-flutter (tutti, CI e team, devono usare la stessa,
 # altrimenti formattazione e lint possono dare risultati diversi).
@@ -183,15 +187,28 @@ jobs:
       # Attenzione: `flutter test --coverage` conta SOLO i file che i test
       # importano (direttamente o indirettamente). Un file mai importato da un
       # test non compare nel totale e la percentuale risulta piu' alta del vero.
-      - name: Riepilogo coverage
+      - name: Riepilogo e verifica coverage
+        env:
+          MIN_COVERAGE: ${{ env.MIN_COVERAGE }}
         run: |
-          if [ -f coverage/lcov.info ]; then
-            awk -F: '/^LF:/ {lf+=$2} /^LH:/ {lh+=$2}
-              END { pct = (lf > 0) ? lh*100/lf : 0;
-                    printf "### Coverage dei test: %.1f%% (%d/%d righe)\n", pct, lh, lf }' \
-              coverage/lcov.info >> "$GITHUB_STEP_SUMMARY"
-            echo "_Conta solo i file importati dai test: i file mai importati non compaiono nel totale._" >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -f coverage/lcov.info ]; then
+            echo "::error::File coverage/lcov.info non trovato."
+            exit 1
           fi
+          awk -F: -v min="$MIN_COVERAGE" '
+            /^LF:/ { lf += $2 }
+            /^LH:/ { lh += $2 }
+            END {
+              pct = (lf > 0) ? lh * 100 / lf : 0
+              printf "### Coverage dei test: %.1f%% (%d/%d righe) — soglia minima: %s%%\n", pct, lh, lf, min >> ENVIRON["GITHUB_STEP_SUMMARY"]
+              print "_Conta solo i file importati dai test: i file mai importati non compaiono nel totale._" >> ENVIRON["GITHUB_STEP_SUMMARY"]
+              if (pct + 0 < min + 0) {
+                printf "::error::Coverage dei test (%.1f%%) inferiore alla soglia minima richiesta (%s%%).\n", pct, min
+                exit 1
+              }
+              printf "Coverage dei test (%.1f%%) conforme alla soglia minima (%s%%).\n", pct, min
+            }
+          ' coverage/lcov.info
 
       # Salva il report di coverage come artifact scaricabile (utile per il
       # Test Summary Report).

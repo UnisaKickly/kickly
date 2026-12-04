@@ -80,7 +80,10 @@ class DatiLegaNonValidiException extends AppException {
   static String _messaggioPer(String campo) {
     switch (campo) {
       case nome:
-        return 'Inserisci il nome della lega';
+        // Oracolo di TC_2.1_1 e TC_2.1_8: il messaggio per il nome vuoto deve
+        // citare i limiti ammessi (da 1 a 30 caratteri).
+        return 'Il nome della lega deve contenere tra 1 e '
+            '${GestioneLegaControl.lunghezzaMassimaNome} caratteri';
       case tipologiaMatch:
         return 'Scegli una tipologia di match valida';
       default:
@@ -95,7 +98,12 @@ class DatiLegaNonValidiException extends AppException {
 class NomeLegaGiaInUsoException extends AppException {
   /// Crea l'errore con il messaggio di E1.
   NomeLegaGiaInUsoException({super.originalError, super.stackTrace})
-    : super(message: 'Nome lega gia\' in uso', code: 'nome_lega_in_uso');
+    : super(
+        // Oracolo di TC_2.1_2 e TC_2.1_9: il messaggio invita a scegliere un
+        // nome univoco; resta il testo di E1 «Nome lega gia' in uso».
+        message: 'Nome lega gia\' in uso: scegli un nome univoco',
+        code: 'nome_lega_in_uso',
+      );
 
   /// Campo del modulo da evidenziare (sempre il nome).
   String get campo => DatiLegaNonValidiException.nome;
@@ -250,22 +258,27 @@ class GestioneLegaControl {
 
   /// Registra una nuova lega e ne nomina amministratore chi la crea.
   ///
-  /// [tipologiaMatch] e' uno dei valori di [TipologiaMatch] e [privacy] uno
-  /// dei valori di [PrivacyLega]. Restituisce la lega salvata, con il codice
-  /// d'invito univoco e la sua scadenza, che la GUI mostra nella
-  /// DashboardLega (passo 4). Una lega pubblica (A1) e' visibile nella ricerca
-  /// globale tramite LegaRepository.findPubbliche().
+  /// [tipologiaMatch] e [privacy] sono nulli se non selezionati; quando
+  /// presenti, devono appartenere rispettivamente a [TipologiaMatch] e
+  /// [PrivacyLega]. Restituisce la lega salvata, con il codice d'invito
+  /// univoco e la sua scadenza, che la GUI mostra nella DashboardLega
+  /// (passo 4). Una lega pubblica (A1) e' visibile nella ricerca globale
+  /// tramite LegaRepository.findPubbliche().
   /// Lancia [DatiLegaNonValidiException] se un dato non e' valido e
   /// [NomeLegaGiaInUsoException] se il nome e' gia' usato (E1); gli altri
   /// errori (es. rete) arrivano come AppException del repository.
   Future<Lega> creaLega({
     required String nome,
-    required String tipologiaMatch,
-    required String privacy,
+    required String? tipologiaMatch,
+    required String? privacy,
     required String idGiocatore,
   }) async {
     final String nomePulito = nome.trim();
-    _validaDati(nomePulito, tipologiaMatch, privacy);
+    final ({String tipologiaMatch, String privacy}) datiValidi = _validaDati(
+      nomePulito,
+      tipologiaMatch,
+      privacy,
+    );
 
     if (await _legaRepository.existsByNome(nomePulito)) {
       throw NomeLegaGiaInUsoException();
@@ -280,8 +293,8 @@ class GestioneLegaControl {
       final Lega nuovaLega = Lega(
         id: '',
         nome: nomePulito,
-        tipologiaMatch: tipologiaMatch,
-        privacy: privacy,
+        tipologiaMatch: datiValidi.tipologiaMatch,
+        privacy: datiValidi.privacy,
         codiceInvito: codiceInvito,
         scadenzaCodiceInvito: _orologio().add(durataCodiceInvito),
       );
@@ -323,12 +336,16 @@ class GestioneLegaControl {
   Future<Lega> modificaDettagliLega({
     required String idLega,
     required String nome,
-    required String tipologiaMatch,
-    required String privacy,
+    required String? tipologiaMatch,
+    required String? privacy,
     required String idGiocatore,
   }) async {
     final String nomePulito = nome.trim();
-    _validaDati(nomePulito, tipologiaMatch, privacy);
+    final ({String tipologiaMatch, String privacy}) datiValidi = _validaDati(
+      nomePulito,
+      tipologiaMatch,
+      privacy,
+    );
 
     final Lega? legaAttuale = await _legaRepository.findById(idLega);
     if (legaAttuale == null) {
@@ -351,8 +368,8 @@ class GestioneLegaControl {
     final Lega legaModificata = Lega(
       id: legaAttuale.id,
       nome: nomePulito,
-      tipologiaMatch: tipologiaMatch,
-      privacy: privacy,
+      tipologiaMatch: datiValidi.tipologiaMatch,
+      privacy: datiValidi.privacy,
       codiceInvito: legaAttuale.codiceInvito,
       scadenzaCodiceInvito: legaAttuale.scadenzaCodiceInvito,
     );
@@ -650,7 +667,11 @@ class GestioneLegaControl {
   /// Controlla i dati del modulo nell'ordine dei campi di FormLega.
   ///
   /// Si ferma al primo campo non valido, cosi' la GUI evidenzia quello.
-  void _validaDati(String nome, String tipologiaMatch, String privacy) {
+  ({String tipologiaMatch, String privacy}) _validaDati(
+    String nome,
+    String? tipologiaMatch,
+    String? privacy,
+  ) {
     if (nome.isEmpty) {
       throw DatiLegaNonValidiException(DatiLegaNonValidiException.nome);
     }
@@ -663,14 +684,16 @@ class GestioneLegaControl {
             'Il nome puo\' avere al massimo $lunghezzaMassimaNome caratteri',
       );
     }
-    if (!TipologiaMatch.valori.contains(tipologiaMatch)) {
+    if (tipologiaMatch == null ||
+        !TipologiaMatch.valori.contains(tipologiaMatch)) {
       throw DatiLegaNonValidiException(
         DatiLegaNonValidiException.tipologiaMatch,
       );
     }
-    if (!PrivacyLega.valori.contains(privacy)) {
+    if (privacy == null || !PrivacyLega.valori.contains(privacy)) {
       throw DatiLegaNonValidiException(DatiLegaNonValidiException.privacy);
     }
+    return (tipologiaMatch: tipologiaMatch, privacy: privacy);
   }
 
   /// Genera un codice d'invito che nessun'altra lega usa (passo 4: "codice
