@@ -71,6 +71,8 @@ void verificaConfigurazioneLocaleVotoMvp() {
 /// Ogni esecuzione crea account e identificativi nuovi; [pulisci] elimina la
 /// partita, l'eventuale lega e gli account anche se la preparazione si arresta.
 class ScenarioVotoMVP {
+  /// Inizializza lo scenario con client e suffisso univoco per isolare i dati
+  /// di ogni test e usare solo il backend locale verificato da [nuovo].
   ScenarioVotoMVP._(this._client, this._suffisso);
 
   /// Crea un client di setup service role destinato solo al Supabase locale.
