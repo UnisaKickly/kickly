@@ -9,8 +9,13 @@ void main() {
   patrolTest('tc_3_2_4_rsvp_ultimo_posto_completa_la_partita', ($) async {
     // Preparazione TCS: Giocatore non iscritto, partita Aperta a 9/10.
     // Oracolo TCS: RSVP confermato, conteggio 10/10 e stato Completa.
-    await avviaAppEAccedi($);
-    await apriPartitaDiProva($, '3.2_4');
+    final ScenarioRsvp scenario = await preparaScenarioRsvp(
+      statoPartita: 'Aperta',
+      confermati: 9,
+      giocatoreIscritto: false,
+    );
+    await avviaAppEAccedi($, scenario);
+    await apriPartitaDiProva($, scenario);
     await verificaConteggioPartecipanti($, 9);
     verificaConfermaAbilitata($);
 

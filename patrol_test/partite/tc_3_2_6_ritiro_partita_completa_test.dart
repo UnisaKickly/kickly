@@ -9,8 +9,13 @@ void main() {
   patrolTest('tc_3_2_6_ritiro_partita_completa_riapre_un_posto', ($) async {
     // Preparazione TCS: Giocatore iscritto, partita Completa a 10/10.
     // Oracolo TCS: partecipazione rimossa, conteggio 9/10 e stato Aperta.
-    await avviaAppEAccedi($);
-    await apriPartitaDiProva($, '3.2_6');
+    final ScenarioRsvp scenario = await preparaScenarioRsvp(
+      statoPartita: 'Completa',
+      confermati: 10,
+      giocatoreIscritto: true,
+    );
+    await avviaAppEAccedi($, scenario);
+    await apriPartitaDiProva($, scenario);
     await verificaConteggioPartecipanti($, 10);
     expect($('Completa'), findsOneWidget);
 
@@ -21,7 +26,10 @@ void main() {
     expect(conferma, findsOneWidget);
     expect($(const Key('dettaglio_partita_rsvp_errore')), findsNothing);
     await verificaConteggioPartecipanti($, 9);
-    await $('9 posti liberi').waitUntilVisible();
+    // Stato «Aperta» (statechart): il dettaglio non mostra l'etichetta
+    // «Aperta» ma «Completa» sparisce e compare il posto liberato.
+    await $('1 posti liberi').waitUntilVisible();
+    expect($('Completa'), findsNothing);
     expect($(const Key('dettaglio_partita_risposte_chiuse')), findsNothing);
     verificaConfermaAbilitata($);
   });

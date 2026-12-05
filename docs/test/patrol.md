@@ -115,6 +115,21 @@ anche `macos` e `chrome`): senza, Patrol chiede in modo interattivo quale usare.
 - `patrol_test/test_bundle.dart` e' generato da Patrol a ogni esecuzione e non
   va committato.
 
+## Test RSVP (KCK-334, TC_3.2_1, 3.2_4, 3.2_5, 3.2_6; TC_3.2_2 e 3.2_3 non automatizzati, KCK-380)
+
+I test in `patrol_test/partite/tc_3_2_*` non usano fixture condivise: ogni test
+crea con `ScenarioRsvp` (in `dati_prova_rsvp.dart`) account fittizi, partita,
+prenotazione e partecipazioni richieste dalla pre-condizione del TC, e li
+elimina a fine test. Servono quindi Supabase locale e la service role, come per
+gli altri test di sistema:
+
+```bash
+patrol test --device emulator-5554 -t patrol_test/partite/tc_3_2_1_rsvp_duplicato_test.dart --dart-define-from-file=config.json
+```
+
+`config.json` deve puntare a Supabase locale (porta 54321) e contenere
+`KICKLY_TEST_SERVICE_ROLE_KEY`; il setup rifiuta qualsiasi altro URL.
+
 ## Alternativa: backend locale
 
 Con Docker Desktop e la Supabase CLI si puo' usare il backend locale
