@@ -1,4 +1,4 @@
-# Edge Function `pagamenti` (KCK-225, KCK-325, KCK-323, KCK-361)
+# Edge Function `pagamenti` (KCK-225, KCK-325, KCK-323, KCK-361, KCK-379)
 
 Collega l'account Stripe del Gestore del Campo (`onboarding_gestore`, D3) e crea
 la Checkout Session per versare una Quota (`crea_pagamento`, RF_PAG_1,
@@ -14,18 +14,28 @@ La chiave segreta di Stripe resta solo sul server (DG1, SDD v1.4 §1.3 e §3.3).
 Nessun dato di carta o IBAN passa dall'app: il Giocatore paga sulla pagina
 Checkout di Stripe.
 
-Fuori da questo ticket:
+Dopo il versamento dell'ultima Quota il trigger del database conferma la
+partita, scrive le notifiche di conferma e chiede `disponi_accredito` a questa
+funzione (KCK-379, D26): vedi
+[Accredito e notifiche alla conferma](#accredito-e-notifiche-alla-conferma-trigger).
+
+Fuori da questa funzione:
 
 - il webhook che porta la Transazione a `completata` o `fallita` e la Quota a
   `versata` (KCK-231);
-- la conferma della partita e le notifiche, gestite dal flusso chiamante.
+- retry automatico dell'accredito se la richiesta del trigger non va a buon
+  fine, completamento dell'accredito al collegamento del Gestore (D3) e
+  notifiche push FCM: secondo blocco di KCK-379.
 
 ## Azioni
 
 Tutte le richieste sono `POST` con un corpo JSON e, nell'header `Authorization`,
 il JWT dell'utente. Fa eccezione `annulla_per_scadenza`, che accetta solo la
 chiave service role (vedi
-[Annullamento per scadenza](#annullamento-per-scadenza-job-pg_cron)).
+[Annullamento per scadenza](#annullamento-per-scadenza-job-pg_cron)). Con la
+chiave service role è ammessa anche `disponi_accredito`, chiesta dal trigger di
+conferma (KCK-379): in quel caso non si controlla l'attore. Ogni altra azione
+con la chiave service role risponde `attore_non_autorizzato`.
 
 | Azione                 | Corpo                                                             | Risposta                                                                                                   |
 | ---------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -37,9 +47,10 @@ chiave service role (vedi
 
 Gli importi non si mandano: quello del pagamento viene letto da `quota.importo`;
 il netto dell'accredito viene letto da `prenotazione.netto_gestore`. Per
-disporre l'accredito il server verifica che la partita sia `Completa`, tutte le
-quote risultino `versata` e il Gestore abbia un account Stripe collegato. Gli
-importi dei rimborsi sono quelli delle quote (`quota.importo`).
+disporre l'accredito il server verifica che la partita sia `Confermata` (D26:
+l'accredito segue la conferma, KCK-379), tutte le quote risultino `versata` e il
+Gestore abbia un account Stripe collegato. Gli importi dei rimborsi sono quelli
+delle quote (`quota.importo`).
 
 ## Codici di errore
 
@@ -47,34 +58,35 @@ Ogni risposta di errore ha la forma `{ "codice": ..., "errore": ... }`. Il campo
 `codice` è stabile e l'app decide da lì cosa mostrare; `errore` è un testo
 tecnico. I testi per il Giocatore arrivano con KCK-214.
 
-| Codice                               | Stato HTTP | Quando                                                                                                                                                                                                                                                                                  |
-| ------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `richiesta_non_valida`               | 400        | il corpo non è un oggetto JSON (anche un array), oppure manca `quota_id` / `prenotazione_id` / `partita_id` valido: in quel caso il DB non viene letto                                                                                                                                  |
-| `azione_non_valida`                  | 400        | `azione` assente o diversa da `onboarding_gestore`, `crea_pagamento`, `disponi_accredito`, `rimborsa_quote` e `annulla_per_scadenza`                                                                                                                                                    |
-| `non_autenticato`                    | 401        | JWT assente o non valido                                                                                                                                                                                                                                                                |
-| `non_gestore`                        | 403        | `onboarding_gestore` chiamato da un utente che non è Gestore del Campo                                                                                                                                                                                                                  |
-| `attore_non_autorizzato`             | 403        | l'utente non è partecipante confermato, organizzatore della partita o Gestore proprietario del campo; per `rimborsa_quote`, l'utente non è l'organizzatore della partita; `annulla_per_scadenza` chiamata con un JWT utente, oppure un'altra azione chiamata con la chiave service role |
-| `quota_non_trovata`                  | 404        | la Quota non esiste o appartiene a un altro Giocatore                                                                                                                                                                                                                                   |
-| `prenotazione_non_trovata`           | 404        | la prenotazione dell'accredito non esiste                                                                                                                                                                                                                                               |
-| `partita_non_trovata`                | 404        | la partita del rimborso non esiste                                                                                                                                                                                                                                                      |
-| `metodo_non_ammesso`                 | 405        | metodo diverso da `POST` e `OPTIONS`                                                                                                                                                                                                                                                    |
-| `non_iscritto`                       | 409        | la Partecipazione della Quota non è `confermata` (UC_PAG_1)                                                                                                                                                                                                                             |
-| `partita_non_completa`               | 409        | la Partita non è nello stato `Completa`                                                                                                                                                                                                                                                 |
-| `quota_gia_versata`                  | 409        | `stato_versamento` = `versata`                                                                                                                                                                                                                                                          |
-| `quota_rimborsata`                   | 409        | `stato_versamento` = `rimborsata`                                                                                                                                                                                                                                                       |
-| `termine_scaduto`                    | 409        | il termine di versamento è passato (UC_PAG_1)                                                                                                                                                                                                                                           |
-| `quote_non_versate`                  | 409        | non tutte le quote della partita associata alla prenotazione risultano `versata`                                                                                                                                                                                                        |
-| `gestore_non_collegato`              | 409        | il Gestore della prenotazione non ha un account Stripe collegato                                                                                                                                                                                                                        |
-| `accredito_gia_disposto`             | 409        | esiste già un accredito non fallito per la prenotazione, oppure una richiesta concorrente lo ha registrato                                                                                                                                                                              |
-| `partita_non_annullata`              | 409        | `rimborsa_quote` su una partita che non è nello stato `Annullata`                                                                                                                                                                                                                       |
-| `nessuna_quota_versata`              | 409        | la partita annullata non ha quote `versata`: non parte nessun rimborso (TC_5.3_2)                                                                                                                                                                                                       |
-| `rimborso_non_ammesso`               | 409        | esiste già un accredito non fallito al Gestore per la prenotazione della partita (caso non coperto dal RAD, da decidere con i PM)                                                                                                                                                       |
-| `pagamento_in_verifica`              | 409        | la Quota ha un pagamento `completata`, oppure la sessione `in_attesa` risulta `complete` su Stripe: si attende il webhook di KCK-231                                                                                                                                                    |
-| `pagamento_in_corso`                 | 409        | richiesta concorrente (conflitto 23505) senza un pagamento `in_attesa` da riusare, o con la sessione dell'altra richiesta scaduta: un nuovo tentativo funziona                                                                                                                          |
-| `configurazione_non_valida`          | 500        | manca una variabile d'ambiente, uno dei quattro URL è assente o non valido, oppure la chiave non è `sk_test_`. È l'unica risposta senza header CORS, perché l'origine si ricava dalla configurazione                                                                                    |
-| `errore_interno`                     | 500        | errore inatteso del server: DB o autenticazione non raggiungibili, importo non numerico, `stato_versamento` non ammesso dal CHECK                                                                                                                                                       |
-| `rimborso_rifiutato`                 | 502        | Stripe ha rifiutato un rimborso (risposta 4xx, oppure rimborso `failed` o `canceled`): le quote già rimborsate restano `rimborsata`, le altre restano `versata` e si possono ritentare (TC_5.3_3)                                                                                       |
-| `servizio_pagamento_non_disponibile` | 502        | Stripe ha risposto con un errore o non è raggiungibile (E2), compreso un 404 diverso da `resource_missing`                                                                                                                                                                              |
+| Codice                               | Stato HTTP | Quando                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------ | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `richiesta_non_valida`               | 400        | il corpo non è un oggetto JSON (anche un array), oppure manca `quota_id` / `prenotazione_id` / `partita_id` valido: in quel caso il DB non viene letto                                                                                                                                                                                    |
+| `azione_non_valida`                  | 400        | `azione` assente o diversa da `onboarding_gestore`, `crea_pagamento`, `disponi_accredito`, `rimborsa_quote` e `annulla_per_scadenza`                                                                                                                                                                                                      |
+| `non_autenticato`                    | 401        | JWT assente o non valido                                                                                                                                                                                                                                                                                                                  |
+| `non_gestore`                        | 403        | `onboarding_gestore` chiamato da un utente che non è Gestore del Campo                                                                                                                                                                                                                                                                    |
+| `attore_non_autorizzato`             | 403        | l'utente non è partecipante confermato, organizzatore della partita o Gestore proprietario del campo; per `rimborsa_quote`, l'utente non è l'organizzatore della partita; `annulla_per_scadenza` chiamata con un JWT utente, oppure un'azione diversa da `annulla_per_scadenza` e `disponi_accredito` chiamata con la chiave service role |
+| `quota_non_trovata`                  | 404        | la Quota non esiste o appartiene a un altro Giocatore                                                                                                                                                                                                                                                                                     |
+| `prenotazione_non_trovata`           | 404        | la prenotazione dell'accredito non esiste                                                                                                                                                                                                                                                                                                 |
+| `partita_non_trovata`                | 404        | la partita del rimborso non esiste                                                                                                                                                                                                                                                                                                        |
+| `metodo_non_ammesso`                 | 405        | metodo diverso da `POST` e `OPTIONS`                                                                                                                                                                                                                                                                                                      |
+| `non_iscritto`                       | 409        | la Partecipazione della Quota non è `confermata` (UC_PAG_1)                                                                                                                                                                                                                                                                               |
+| `partita_non_completa`               | 409        | `crea_pagamento`: la Partita non è nello stato `Completa`                                                                                                                                                                                                                                                                                 |
+| `partita_non_confermata`             | 409        | `disponi_accredito`: la Partita non è nello stato `Confermata` (D26, KCK-379)                                                                                                                                                                                                                                                             |
+| `quota_gia_versata`                  | 409        | `stato_versamento` = `versata`                                                                                                                                                                                                                                                                                                            |
+| `quota_rimborsata`                   | 409        | `stato_versamento` = `rimborsata`                                                                                                                                                                                                                                                                                                         |
+| `termine_scaduto`                    | 409        | il termine di versamento è passato (UC_PAG_1)                                                                                                                                                                                                                                                                                             |
+| `quote_non_versate`                  | 409        | non tutte le quote della partita associata alla prenotazione risultano `versata`                                                                                                                                                                                                                                                          |
+| `gestore_non_collegato`              | 409        | il Gestore della prenotazione non ha un account Stripe collegato                                                                                                                                                                                                                                                                          |
+| `accredito_gia_disposto`             | 409        | esiste già un accredito non fallito per la prenotazione, oppure una richiesta concorrente lo ha registrato                                                                                                                                                                                                                                |
+| `partita_non_annullata`              | 409        | `rimborsa_quote` su una partita che non è nello stato `Annullata`                                                                                                                                                                                                                                                                         |
+| `nessuna_quota_versata`              | 409        | la partita annullata non ha quote `versata`: non parte nessun rimborso (TC_5.3_2)                                                                                                                                                                                                                                                         |
+| `rimborso_non_ammesso`               | 409        | esiste già un accredito non fallito al Gestore per la prenotazione della partita (caso non coperto dal RAD, da decidere con i PM)                                                                                                                                                                                                         |
+| `pagamento_in_verifica`              | 409        | la Quota ha un pagamento `completata`, oppure la sessione `in_attesa` risulta `complete` su Stripe: si attende il webhook di KCK-231                                                                                                                                                                                                      |
+| `pagamento_in_corso`                 | 409        | richiesta concorrente (conflitto 23505) senza un pagamento `in_attesa` da riusare, o con la sessione dell'altra richiesta scaduta: un nuovo tentativo funziona                                                                                                                                                                            |
+| `configurazione_non_valida`          | 500        | manca una variabile d'ambiente, uno dei quattro URL è assente o non valido, oppure la chiave non è `sk_test_`. È l'unica risposta senza header CORS, perché l'origine si ricava dalla configurazione                                                                                                                                      |
+| `errore_interno`                     | 500        | errore inatteso del server: DB o autenticazione non raggiungibili, importo non numerico, `stato_versamento` non ammesso dal CHECK                                                                                                                                                                                                         |
+| `rimborso_rifiutato`                 | 502        | Stripe ha rifiutato un rimborso (risposta 4xx, oppure rimborso `failed` o `canceled`): le quote già rimborsate restano `rimborsata`, le altre restano `versata` e si possono ritentare (TC_5.3_3)                                                                                                                                         |
+| `servizio_pagamento_non_disponibile` | 502        | Stripe ha risposto con un errore o non è raggiungibile (E2), compreso un 404 diverso da `resource_missing`                                                                                                                                                                                                                                |
 
 In `crea_pagamento` i controlli sulla Quota seguono quest'ordine e si ferma al
 primo che fallisce: `quota_non_trovata`, poi `quota_gia_versata` /
@@ -160,6 +172,42 @@ da Stripe lo stesso rimborso (DG2); l'unicità di `riferimento_esterno` impedisc
 di registrarlo due volte. Come per l'accredito, se Stripe rimborsa ma la
 registrazione nel DB fallisce, il nuovo tentativo deve arrivare entro le 24 ore
 di conservazione della chiave.
+
+## Accredito e notifiche alla conferma (trigger)
+
+La migration `20261205120000_kck_379_accredito_notifiche_conferma.sql`
+ridefinisce il trigger `conferma_partita_dopo_ultimo_versamento` di KCK-317.
+Quando l'ultima Quota della partita passa a `versata` (dal webhook o da un
+`UPDATE` lato server), nella stessa transazione:
+
+1. come prima, lo slot passa a `confermato` e la partita da `Completa` a
+   `Confermata`;
+2. solo se la partita è appena passata a `Confermata`, scrive in `notifica` una
+   riga `partita_confermata` con messaggio «La partita è confermata.» per ogni
+   Giocatore con Partecipazione `confermata` e per il Gestore del Campo (D26,
+   C20; UC_PAG_1 passo 8);
+3. mette in coda con `net.http_post` la chiamata
+   `{ "azione": "disponi_accredito", "prenotazione_id": "<uuid>" }` a questa
+   funzione, con `Authorization: Bearer <kickly_chiave_service_role>` e
+   `timeout_milliseconds` = 60000. URL e chiave si leggono dal Vault, come nel
+   job di KCK-361 (stessi segreti, vedi sotto).
+
+La coda di pg_net è una tabella: la richiesta parte solo se la transazione va in
+commit, quindi la funzione trova la partita già `Confermata`. La messa in coda
+sta in un blocco `BEGIN ... EXCEPTION`: segreti mancanti o qualsiasi errore di
+pg_net diventano un `WARNING`
+(`accredito non messo in coda per la prenotazione
+...`) e non annullano mai la
+conferma né il webhook. Il warning riporta solo l'id della prenotazione e il
+codice SQLSTATE: né URL né chiave. Per questo `db reset` e `test db` non
+richiedono segreti.
+
+La funzione applica poi gli stessi controlli di sempre (accredito già disposto,
+partita `Confermata`, quote versate, Gestore collegato, chiave di idempotenza
+`accredito_<prenotazione_id>`). Se il Gestore non ha un account collegato
+risponde `gestore_non_collegato` e non registra nulla. L'esito della chiamata si
+legge in `net._http_response`. Non c'è ancora un nuovo tentativo automatico
+(secondo blocco).
 
 ## Annullamento per scadenza (job pg_cron)
 
@@ -255,9 +303,72 @@ Per controllare i giri:
 `select * from cron.job_run_details order by start_time desc limit 10;` e
 `select status_code, timed_out, error_msg from net._http_response order by id desc limit 10;`.
 
-In locale (facoltativo, `db reset` cancella i segreti) l'URL raggiungibile dal
-container del database è `http://supabase_kong_kickly:8000/functions/v1` e la
-chiave è `SERVICE_ROLE_KEY` di `npx supabase@3.2.0 status`.
+Gli stessi segreti servono al trigger di conferma (KCK-379) per chiedere
+l'accredito: senza, la conferma e le notifiche funzionano ma l'accredito non
+parte (resta un `WARNING` nel log del database).
+
+### Segreti nel Vault (locale)
+
+In locale servono per provare l'accredito alla conferma (TC_5.2_4) e il job di
+KCK-361. `db reset` li cancella: vanno reinseriti dopo ogni reset. Lo script qui
+sotto è ripetibile: aggiorna il segreto con `vault.update_secret` se esiste già,
+altrimenti lo crea. La chiave arriva a `psql` come argomento
+(`-v chiave="$KEY"`): non resta nella cronologia della shell né nella repo, ma è
+visibile in `ps` mentre il comando gira. È accettabile perché è la chiave del
+Supabase locale. Si usa il `psql` del container del database (`podman exec`,
+oppure `docker exec` se usi Docker), così non serve installarlo sull'host.
+
+- URL: `http://supabase_kong_kickly:8000/functions/v1`, raggiungibile dal
+  container del database (non `127.0.0.1`, che per il container è se stesso);
+- chiave: `SERVICE_ROLE_KEY` di `npx supabase@3.2.0 status -o env`, lo stesso
+  valore che l'edge runtime locale passa alla funzione come
+  `SUPABASE_SERVICE_ROLE_KEY`.
+
+```sh
+KEY=$(npx supabase@3.2.0 status -o env | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"$/\1/p')
+podman exec -i supabase_db_kickly psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -v url='http://supabase_kong_kickly:8000/functions/v1' -v chiave="$KEY" <<'SQL'
+-- Le variabili di psql non entrano nel blocco DO: passano da set_config.
+select set_config('kickly.url', :'url', false), set_config('kickly.chiave', :'chiave', false) \g /dev/null
+do $$
+declare
+  segreto record;
+  id_esistente uuid;
+begin
+  for segreto in
+    select * from (values
+      ('kickly_url_funzioni', current_setting('kickly.url')),
+      ('kickly_chiave_service_role', current_setting('kickly.chiave'))
+    ) as s(nome, valore)
+  loop
+    select id into id_esistente from vault.secrets where name = segreto.nome;
+    if id_esistente is null then
+      perform vault.create_secret(segreto.valore, segreto.nome);
+    else
+      perform vault.update_secret(id_esistente, segreto.valore);
+    end if;
+  end loop;
+end
+$$;
+SQL
+unset KEY
+```
+
+Per controllare che la chiave coincida con quella della funzione (con
+`functions serve` avviato), una richiesta con una prenotazione inesistente deve
+rispondere `404 prenotazione_non_trovata`; `401 non_autenticato` vuol dire che
+le chiavi non coincidono. Anche qui la chiave arriva come argomento (header di
+`curl`): non resta nella cronologia della shell ma è visibile in `ps` mentre il
+comando gira, accettabile perché è la chiave del Supabase locale:
+
+```sh
+curl -s -X POST http://127.0.0.1:54321/functions/v1/pagamenti \
+  -H "Authorization: Bearer $(npx supabase@3.2.0 status -o env | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"$/\1/p')" \
+  -H 'Content-Type: application/json' \
+  -d '{"azione":"disponi_accredito","prenotazione_id":"00000000-0000-4000-8000-000000000000"}'
+```
+
+Con i segreti nel Vault in locale gira anche il job di KCK-361 ogni 5 minuti.
 
 ## Variabili d'ambiente
 

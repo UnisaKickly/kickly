@@ -12,7 +12,10 @@
 // - `crea_pagamento`: crea la Checkout Session della Quota (RF_PAG_1, UC_PAG_1)
 //   e registra la Transazione `pagamento` in_attesa. Il webhook che la completa
 //   e mette la Quota a `versata` e' KCK-231.
-// - `disponi_accredito`: invia al Gestore il netto della prenotazione (RF_PAG_2).
+// - `disponi_accredito`: invia al Gestore il netto della prenotazione (RF_PAG_2)
+//   di una partita Confermata (D26: l'accredito segue la conferma). La chiede
+//   il trigger di conferma dopo l'ultimo versamento, con la chiave service
+//   role (KCK-379); resta ammessa anche dagli attori della partita.
 // - `rimborsa_quote`: rimborsa le quote versate della partita Annullata
 //   (RF_PAG_3, KCK-323).
 // - `annulla_per_scadenza`: solo con la chiave service role (job pg_cron,
@@ -504,8 +507,10 @@ async function eChiaveServizio(
 }
 
 /**
- * Richiesta autenticata con la chiave service role: l'unica azione ammessa e'
- * `annulla_per_scadenza` del job pg_cron (KCK-361).
+ * Richiesta autenticata con la chiave service role. Sono ammesse solo
+ * `annulla_per_scadenza` del job pg_cron (KCK-361) e `disponi_accredito`
+ * chiesta dal trigger di conferma dopo l'ultimo versamento (KCK-379, D26):
+ * in questo caso non c'e' un utente, quindi non si controlla l'attore.
  */
 async function gestisciRichiestaServizio(
   req: Request,
@@ -534,15 +539,37 @@ async function gestisciRichiestaServizio(
       origine,
     );
   }
-  if ((corpo as Record<string, unknown>).azione !== "annulla_per_scadenza") {
-    return rispondiErrore(
-      403,
-      "attore_non_autorizzato",
-      "con la chiave di servizio e' ammessa solo annulla_per_scadenza",
-      origine,
-    );
+  const richiesta = corpo as Record<string, unknown>;
+  switch (richiesta.azione) {
+    case "annulla_per_scadenza":
+      return await annullaPerScadenza(configurazione, dipendenze);
+    case "disponi_accredito":
+      // Stessa validazione del ramo utente: senza uuid il DB non si legge.
+      if (
+        typeof richiesta.prenotazione_id !== "string" ||
+        !FORMATO_UUID.test(richiesta.prenotazione_id)
+      ) {
+        return rispondiErrore(
+          400,
+          "richiesta_non_valida",
+          "prenotazione_id mancante",
+          origine,
+        );
+      }
+      return await disponiAccredito(
+        null,
+        richiesta.prenotazione_id,
+        configurazione,
+        dipendenze,
+      );
+    default:
+      return rispondiErrore(
+        403,
+        "attore_non_autorizzato",
+        "con la chiave di servizio sono ammesse solo annulla_per_scadenza e disponi_accredito",
+        origine,
+      );
   }
-  return await annullaPerScadenza(configurazione, dipendenze);
 }
 
 /**
@@ -1112,7 +1139,12 @@ async function creaPagamento(
 /**
  * Dispone e registra il transfer al Gestore del Campo per RF_PAG_2.
  *
- * Verifica sul server che la prenotazione esista, la partita sia Completa, tutte
+ * `accountId` e' l'utente che chiede l'accredito, oppure `null` quando lo
+ * chiede il server con la chiave service role (trigger di conferma, KCK-379):
+ * solo in quel caso si salta il controllo dell'attore.
+ *
+ * Verifica sul server che la prenotazione esista, la partita sia Confermata
+ * (D26: l'accredito segue la conferma della partita), tutte
  * le quote siano versate e il Gestore abbia un account Stripe collegato. Il
  * netto viene letto da `prenotazione.netto_gestore`, mai dal client. Una
  * transazione gia' presente o un conflitto di inserimento impediscono un nuovo
@@ -1120,7 +1152,7 @@ async function creaPagamento(
  * e concorrenti.
  */
 async function disponiAccredito(
-  accountId: string,
+  accountId: string | null,
   prenotazioneIdRichiesta: string,
   configurazione: Configurazione,
   dipendenze: Dipendenze,
@@ -1141,7 +1173,10 @@ async function disponiAccredito(
   // Limita l'accredito agli attori legati alla partita: partecipante confermato,
   // organizzatore o Gestore proprietario del campo; evita accessi indebiti e
   // blocca la richiesta prima di controlli economici o chiamate a Stripe.
-  const attoreAutorizzato = accountId === prenotazione.organizzatoreId ||
+  // La richiesta del server (accountId null) e' gia' autenticata dalla chiave
+  // service role e non ha un attore da controllare.
+  const attoreAutorizzato = accountId === null ||
+    accountId === prenotazione.organizzatoreId ||
     accountId === prenotazione.gestoreCampoId ||
     await dipendenze.utentePartecipanteConfermato(
       prenotazione.partitaId,
@@ -1167,11 +1202,12 @@ async function disponiAccredito(
       origine,
     );
   }
-  if (prenotazione.statoPartita !== "Completa") {
+  // D26: l'accredito segue la conferma della partita (KCK-379).
+  if (prenotazione.statoPartita !== "Confermata") {
     return rispondiErrore(
       409,
-      "partita_non_completa",
-      "la partita non e' nello stato Completa",
+      "partita_non_confermata",
+      "la partita non e' nello stato Confermata",
       origine,
     );
   }
@@ -1587,6 +1623,7 @@ type CodiceErrore =
   | "attore_non_autorizzato"
   | "non_iscritto"
   | "partita_non_completa"
+  | "partita_non_confermata"
   | "termine_scaduto"
   | "quota_gia_versata"
   | "quota_rimborsata"
