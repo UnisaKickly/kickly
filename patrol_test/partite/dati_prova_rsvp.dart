@@ -141,9 +141,7 @@ class ScenarioRsvp {
 
     // L'organizzatore e' gia' confermato (trigger); si aggiungono il
     // Giocatore del test, se iscritto, e i partecipanti di riempimento.
-    final List<String> daIscrivere = [
-      if (giocatoreIscritto) idGiocatore,
-    ];
+    final List<String> daIscrivere = [if (giocatoreIscritto) idGiocatore];
     final int riempimento = confermati - 1 - daIscrivere.length;
     for (int indice = 0; indice < riempimento; indice++) {
       daIscrivere.add(await _creaGiocatore('partecipante$indice'));
