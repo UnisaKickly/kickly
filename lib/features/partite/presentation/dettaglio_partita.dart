@@ -7,6 +7,7 @@ import '../../../core/provider/gestione_lega_provider.dart';
 import '../../../core/provider/gestione_partecipazione_provider.dart';
 import '../../../core/provider/gestione_partita_provider.dart';
 import '../../../core/provider/gestione_transazioni_provider.dart';
+import '../../../core/provider/voto_mvp_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
 import '../../pagamenti/domain/gestione_transazioni_control.dart';
 import '../../pagamenti/domain/quota.dart';
@@ -219,9 +220,32 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     _streamPostiDisponibili = control.osservaPostiDisponibili(partita.id);
     _partecipazioneConfermata =
         partita.stato == StatoPartita.conclusa && idGiocatore != null
-        ? control.haPartecipazioneConfermata(partita.id, idGiocatore)
+        ? _votoMvpDisponibile(control, partita.id, idGiocatore)
         : Future<bool>.value(false);
     _quotaGiocatore = _leggiQuotaGiocatore();
+  }
+
+  /// Vero se il comando «Vota l'MVP» va mostrato (KCK-383, TC_4.1_4).
+  ///
+  /// Serve la partecipazione confermata e la votazione ancora aperta: se il
+  /// Control di voto segnala `votazione_chiusa` il comando non e' disponibile,
+  /// invece di far aprire la schermata di voto per poi rifiutarla.
+  Future<bool> _votoMvpDisponibile(
+    GestionePartecipazioneControl control,
+    String partitaId,
+    String idGiocatore,
+  ) async {
+    if (!await control.haPartecipazioneConfermata(partitaId, idGiocatore)) {
+      return false;
+    }
+    try {
+      await ref
+          .read(votoMVPControlProvider)
+          .caricaGiocatoriVotabili(partitaId, idGiocatore);
+      return true;
+    } on AppException catch (errore) {
+      return errore.code != 'votazione_chiusa';
+    }
   }
 
   /// Legge la quota del Giocatore autenticato, oppure null se non autenticato.
