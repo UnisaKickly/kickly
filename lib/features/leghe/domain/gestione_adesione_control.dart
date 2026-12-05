@@ -117,6 +117,30 @@ class GestioneAdesioneControl {
     return uniscitiConCodice(codiceInvito: codice, idGiocatore: idGiocatore);
   }
 
+  /// Cerca tra le leghe pubbliche, quelle visibili a tutti (UC_LEG_1 A1).
+  ///
+  /// Restituisce le leghe con privacy pubblica il cui nome contiene [testo],
+  /// senza distinguere maiuscole e minuscole; con [testo] vuoto restituisce
+  /// tutte le leghe pubbliche. Il risultato e' ordinato per nome, cosi' la
+  /// GUI lo mostra senza altra logica (DG12: filtro e ordine stanno nel
+  /// Control). Il Giocatore entra poi in una lega trovata con
+  /// [accediDirettamente], senza codice d'invito.
+  Future<List<Lega>> cercaLeghePubbliche({String testo = ''}) async {
+    final String filtro = testo.trim().toLowerCase();
+    final List<Lega> pubbliche = await _legaRepository.findPubbliche();
+    final List<Lega> trovate = pubbliche
+        .where(
+          (Lega lega) =>
+              lega.privacy == PrivacyLega.pubblica &&
+              lega.nome.toLowerCase().contains(filtro),
+        )
+        .toList();
+    trovate.sort(
+      (Lega a, Lega b) => a.nome.toLowerCase().compareTo(b.nome.toLowerCase()),
+    );
+    return trovate;
+  }
+
   /// Unisce il Giocatore direttamente a una lega pubblica trovata in ricerca.
   ///
   /// Una lega privata richiede un invito valido; questa operazione evita

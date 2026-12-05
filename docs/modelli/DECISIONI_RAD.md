@@ -291,3 +291,15 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
   * **Scarti rispetto al mock-up** (il modello prevale, regola di AGENTS.md): la commissione non e' mostrata come percentuale fissa (il mock-up UI_GES_3 riporta l'8%, D25/trigger usano il 5%); non esiste l'entity "struttura" (i campi appartengono direttamente al Gestore); non ci sono "formati ammessi" ne' piu' fasce orarie per campo; l'indicatore "slot liberi nelle prossime 48 ore" non e' previsto dal RAD; nelle righe delle prenotazioni mancano il formato della partita ("calcetto 5vs5") e le quote versate ("7 quote su 14"): partita e quote sono dei giocatori e le RLS non le mostrano al Gestore, e il RAD non prevede una lettura dedicata. Aggiungerle richiederebbe una policy o una funzione SQL nuova, da decidere con i PM (la prenotazione `bloccato` si presenta come "QUOTE IN CORSO" senza il conteggio).
   * **Rimborso:** un errore tecnico durante il rimborso dell'annullamento non e' piu' mostrato come errore tecnico: `GestionePartitaControl.gestisciAnnullamento` lo converte in `RimborsoNonRiuscitoException`.
 * **Ticket coinvolti:** KCK-223, KCK-227 (ramo Gestore, D3, D28); KCK-310 (annullamento e rimborso)
+
+---
+
+## D31 – Ricerca delle leghe pubbliche e accesso diretto (UC_LEG_1 A1)
+
+* **Problema:** UC_LEG_1 A1 dice che una lega pubblica e' "visibile nella ricerca globale" e consente "l'accesso diretto anche senza codice", ma il RAD non dice dove si cerca, con che etichetta ne' cosa succede quando si sceglie una lega. Il mock-up UI_LEG_1 mostra solo il link "Esplora le leghe pubbliche" e non c'e' un mock-up per l'elenco dei risultati. Il test TC_2.1_6 (KCK-331) cerca il testo "Cerca leghe pubbliche".
+* **Decisione dei PM (KCK-372):**
+  * La ricerca sta in `VistaLeghe` (tabella degli oggetti del RAD: "permette la ricerca delle leghe pubbliche"), senza una nuova classe. Il link si chiama "Cerca leghe pubbliche", come nel test TC_2.1_6, e **non** "Esplora le leghe pubbliche" del mock-up UI_LEG_1: e' uno scarto dichiarato dal mock-up, che e' un PNG e non si modifica. Il link sta sotto l'elenco delle proprie leghe.
+  * Aperta la ricerca, la sezione mostra un campo "Cerca per nome" e l'elenco delle leghe pubbliche ordinato per nome (filtro senza distinguere maiuscole e minuscole). Il tasto indietro torna alle proprie leghe.
+  * Toccare una lega pubblica fa entrare subito il Giocatore, senza codice d'invito e senza schermata di conferma (A1, e RNF_U_2: al massimo 3 interazioni), e apre la `DashboardLega`. Chi e' gia' membro non viene iscritto di nuovo (D17): gli si apre solo la dashboard.
+  * `GestioneAdesioneControl.cercaLeghePubbliche({testo})` legge le leghe con `LegaRepository.findPubbliche()` e le filtra e ordina nel Control; l'ingresso usa il metodo gia' esistente `accediDirettamente`. Nessun metodo nuovo nel repository e nessuna migration: le policy RLS `lega_select_pubblica_o_membro` e `membro_lega_insert_se_stesso_pubblica` lo consentono gia'.
+* **Ticket coinvolti:** KCK-372 (bug TC_2.1_6); KCK-331 (test di sistema RF_LEG_1)
