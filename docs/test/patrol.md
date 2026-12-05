@@ -28,7 +28,7 @@ della TCS, un test per TC, esito atteso dall'oracolo della TCS.
 | Backend | progetto Supabase online del team (vedi sotto) |
 
 In alternativa al progetto online si puo' usare Supabase in locale, che richiede
-Docker e la Supabase CLI (vedi "Alternativa: backend locale").
+Docker e la Supabase CLI (vedi "Backend locale").
 
 ## Preparazione (una tantum)
 
@@ -115,11 +115,26 @@ anche `macos` e `chrome`): senza, Patrol chiede in modo interattivo quale usare.
 - `patrol_test/test_bundle.dart` e' generato da Patrol a ogni esecuzione e non
   va committato.
 
+## Test RSVP (KCK-334, TC_3.2_1, 3.2_4, 3.2_5, 3.2_6; TC_3.2_2 e 3.2_3 non automatizzati, KCK-380)
+
+I test in `patrol_test/partite/tc_3_2_*` non usano fixture condivise: ogni test
+crea con `ScenarioRsvp` (in `dati_prova_rsvp.dart`) account fittizi, partita,
+prenotazione e partecipazioni richieste dalla pre-condizione del TC, e li
+elimina a fine test. Servono quindi Supabase locale e la service role, come per
+gli altri test di sistema:
+
+```bash
+patrol test --device emulator-5554 -t patrol_test/partite/tc_3_2_1_rsvp_duplicato_test.dart --dart-define-from-file=config.json
+```
+
+`config.json` deve puntare a Supabase locale (porta 54321) e contenere
+`KICKLY_TEST_SERVICE_ROLE_KEY`; il setup rifiuta qualsiasi altro URL.
+
 ## Backend locale (obbligatorio per i test che si preparano i dati)
 
 I test che creano o cancellano dati da soli usano la service role e quindi
 girano **solo** sul Supabase locale, mai sul progetto online: oggi TC_1.1_4,
-TC_1.1_7 e TC_1.1_8 (KCK-328) e i test RF_POS_1 (TC_4.1). Il test rifiuta di
+TC_1.1_7 e TC_1.1_8 (KCK-328) , i test RSVP (TC_3.2) e i test RF_POS_1 (TC_4.1). Il test rifiuta di
 partire se `SUPABASE_URL` non e' locale (host `127.0.0.1`, `localhost` o
 `10.0.2.2`, porta 54321). Servono Docker Desktop e la Supabase CLI.
 
