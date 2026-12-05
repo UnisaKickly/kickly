@@ -130,6 +130,25 @@ patrol test --device emulator-5554 -t patrol_test/partite/tc_3_2_1_rsvp_duplicat
 `config.json` deve puntare a Supabase locale (porta 54321) e contenere
 `KICKLY_TEST_SERVICE_ROLE_KEY`; il setup rifiuta qualsiasi altro URL.
 
+## Test creazione partita (KCK-333, TC_3.1_1...9)
+
+I test in `patrol_test/partite/tc_3_1_*` seguono lo stesso schema dei test RSVP:
+`ScenarioCreazionePartita` (in `dati_prova_creazione_partita.dart`) crea per
+ogni test Giocatore, Gestore e "Campo Milone Sarno" (60,00 €, aperto
+09:00-23:00), con in piu' uno slot gia' prenotato (TC_3.1_6) o la lega
+"Amici del Calcetto" di cui il Giocatore e' membro (TC_3.1_9), e li elimina a
+fine test. Servono quindi Supabase locale e la service role.
+
+Le date della TCS (10/11, 15/12 e 16/12/2026) sono relative a oggi: "data
+passata" = 25 giorni fa alle 19:00, "slot libero" = tra 10 giorni alle 20:00,
+"slot della lega" = tra 11 giorni alle 20:00. Cosi' i test restano validi anche
+dopo il 15/12/2026. TC_3.1_7 usa la modalita' aereo dell'emulatore, come TC_4.1.
+
+```bash
+patrol test --device emulator-5554 -t patrol_test/partite/tc_3_1_8_creazione_partita_pubblica_test.dart \
+  --dart-define-from-file=$HOME/kickly-test/config.emulatore.json
+```
+
 ## Backend locale (obbligatorio per i test che si preparano i dati)
 
 I test che creano o cancellano dati da soli usano la service role e quindi
