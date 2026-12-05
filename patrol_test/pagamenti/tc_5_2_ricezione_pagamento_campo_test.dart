@@ -19,9 +19,13 @@
 //   30 s in tutti i test; nei negativi l'assenza dell'accredito si verifica
 //   alla fine della finestra. Stato di partita/prenotazione e transazioni si
 //   leggono anche dal database con il client service_role del test.
-// - "Account di pagamento collegato e valido" e' un id FITTIZIO
-//   `acct_test_<id>` in gestore_campo.id_account_pagamenti: non e' un vero
-//   account Stripe, cosa oggi irrilevante perche' nessuno chiama il fornitore.
+// - "Account di pagamento collegato e valido" e' l'id di un account Stripe
+//   Connect di TEST del tester (voce KICKLY_TEST_STRIPE_ACCOUNT_ID del config
+//   locale, KCK-379) in gestore_campo.id_account_pagamenti. Dopo KCK-379
+//   l'ultimo versamento fa chiamare il fornitore: il trigger mette in coda
+//   disponi_accredito e la Edge Function pagamenti dispone il transfer. Se la
+//   voce manca il seed usa l'id fittizio `acct_test_<id>` e Stripe rifiuta il
+//   transfer, quindi TC_5.2_4 fallisce sull'accredito.
 // - La notifica di TC_5.2_4 si verifica sulla tabella `notifica`, letta con il
 //   client service_role del test, perche' la push FCM non e' osservabile in
 //   modo affidabile sul dispositivo e l'app non ha una schermata delle
@@ -29,15 +33,20 @@
 // - TC_5.2_3 (errore di comunicazione o accredito rifiutato dal fornitore) NON
 //   si automatizza: l'errore di Stripe non e' provocabile dall'interfaccia.
 //   Nessun test finto; nella tabella TIRT risulta "non eseguito".
-// - Esiti attesi oggi: TC_5.2_1 e TC_5.2_2 passano; TC_5.2_4 FALLISCE perche'
-//   nessuno dispone l'accredito ne' crea le notifiche partita_confermata.
+// - Esiti attesi dopo KCK-379: TC_5.2_1, TC_5.2_2 e TC_5.2_4 passano. Il
+//   trigger di conferma scrive le notifiche partita_confermata e chiede
+//   l'accredito alla Edge Function pagamenti, che per TC_5.2_4 deve essere
+//   avviata (functions serve) con i segreti Vault in locale, un account
+//   Connect di test e saldo di test disponibile per il transfer (passi in
+//   supabase/functions/pagamenti/README.md).
 //
 // Comando (dalla radice del repo, con il Supabase locale avviato e
 // `adb -s <id> reverse tcp:54321 tcp:54321`):
 //   patrol test --device <id> -t patrol_test/pagamenti/tc_5_2_ricezione_pagamento_campo_test.dart --dart-define-from-file=$HOME/kickly-test/config.locale.json
 // Il config sta fuori dalla repo e contiene SUPABASE_URL, la chiave
-// publishable e KICKLY_TEST_SERVICE_ROLE_KEY (chiave service_role locale, da
-// `npx supabase@3.2.0 status`). La chiave service_role non va mai scritta nel
+// publishable, KICKLY_TEST_SERVICE_ROLE_KEY (chiave service_role locale, da
+// `npx supabase@3.2.0 status`) e KICKLY_TEST_STRIPE_ACCOUNT_ID (account
+// Connect di test, KCK-379). La chiave service_role non va mai scritta nel
 // repository.
 //
 // Dopo un pull che porta migration nuove serve `npx supabase@3.2.0 db reset`
@@ -137,7 +146,7 @@ void main() {
   // TC_5.2_4 (C12_TCS.md), accredito confermato (test frame SQP2, SAG2,
   // EAC2).
   // Preparazione: partita Completa con 9 quote su 10 versate; Gestore con
-  // account di pagamento collegato (id fittizio). Evento: l'ultimo
+  // account di pagamento collegato (account Connect di test). Evento: l'ultimo
   // partecipante versa la propria quota (10 su 10).
   // Esito atteso (oracolo TCS): partita "Confermata", accredito di € 57,00 al
   // Gestore al netto della commissione del 5%, notifica ai Giocatori e al
