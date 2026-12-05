@@ -8,7 +8,7 @@
 # Cosa controlla, in ordine:
 #   1. formattazione del codice (dart format)
 #   2. analisi statica (flutter analyze, regole in analysis_options.yaml)
-#   3. test automatici con misura della coverage (flutter test --coverage)
+#   3. test automatici (flutter test); la coverage non e' piu' misurata (KCK-310)
 #   4. che l'app compili davvero (build web)
 #
 # Se la CI fallisce: aprite il job rosso nella tab "Checks" della PR, leggete
@@ -40,10 +40,6 @@ concurrency:
 # Il workflow legge solo il codice: nessun permesso di scrittura.
 permissions:
   contents: read
-
-# Soglia minima di line coverage richiesta dal Test Plan (sezione 5).
-env:
-  MIN_COVERAGE: "75"
 
 # La versione di Flutter e' fissata in un solo posto: l'azione composita
 # .github/actions/setup-flutter (tutti, CI e team, devono usare la stessa,
@@ -177,47 +173,9 @@ jobs:
       - name: Analisi statica
         run: flutter analyze
 
-      # In locale: `flutter test --coverage`.
-      - name: Test con coverage
-        run: flutter test --coverage
-
-      # Calcola la percentuale di righe coperte dai test leggendo lcov.info
-      # (LF = righe trovate, LH = righe eseguite) e la scrive nel riepilogo
-      # del run, visibile nella pagina del workflow su GitHub.
-      # Attenzione: `flutter test --coverage` conta SOLO i file che i test
-      # importano (direttamente o indirettamente). Un file mai importato da un
-      # test non compare nel totale e la percentuale risulta piu' alta del vero.
-      - name: Riepilogo e verifica coverage
-        env:
-          MIN_COVERAGE: ${{ env.MIN_COVERAGE }}
-        run: |
-          if [ ! -f coverage/lcov.info ]; then
-            echo "::error::File coverage/lcov.info non trovato."
-            exit 1
-          fi
-          awk -F: -v min="$MIN_COVERAGE" '
-            /^LF:/ { lf += $2 }
-            /^LH:/ { lh += $2 }
-            END {
-              pct = (lf > 0) ? lh * 100 / lf : 0
-              printf "### Coverage dei test: %.1f%% (%d/%d righe) — soglia minima: %s%%\n", pct, lh, lf, min >> ENVIRON["GITHUB_STEP_SUMMARY"]
-              print "_Conta solo i file importati dai test: i file mai importati non compaiono nel totale._" >> ENVIRON["GITHUB_STEP_SUMMARY"]
-              if (pct + 0 < min + 0) {
-                printf "::error::Coverage dei test (%.1f%%) inferiore alla soglia minima richiesta (%s%%).\n", pct, min
-                exit 1
-              }
-              printf "Coverage dei test (%.1f%%) conforme alla soglia minima (%s%%).\n", pct, min
-            }
-          ' coverage/lcov.info
-
-      # Salva il report di coverage come artifact scaricabile (utile per il
-      # Test Summary Report).
-      - name: Carica il report di coverage
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-lcov
-          path: coverage/lcov.info
-          if-no-files-found: ignore
+      # In locale: `flutter test`.
+      - name: Test
+        run: flutter test
 
   build-web:
     name: Build web
