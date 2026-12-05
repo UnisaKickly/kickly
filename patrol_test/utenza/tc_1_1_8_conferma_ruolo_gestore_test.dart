@@ -1,12 +1,12 @@
 // Test di sistema TC_1.1_8 (RF_ACC_1, KCK-328), eseguito con Patrol sull'app
-// reale e sul backend Supabase del team (docs/test/patrol.md).
+// reale e sul Supabase locale (docs/test/patrol.md).
 //
-// Sta in un file a parte perche' crea l'account arechi.gestione@gmail.com:
-// va lanciato da solo, quando l'account NON esiste (pre-condizione della TCS),
-// quindi dopo che un PM l'ha cancellato (l'ha creato TC_1.1_7). Dopo questo
-// test l'account esiste: si puo' lanciare subito TC_1.1_4.
+// Sta in un file a parte perche' crea l'account arechi.gestione@gmail.com e la
+// pre-condizione della TCS vuole che NON esista. Il test lo cancella prima di
+// partire e a fine esecuzione (dati_prova_registrazione_gestore.dart), quindi
+// si puo' ripetere e non dipende dall'ordine degli altri test.
 //
-// Comando (dalla radice del repo, emulatore avviato):
+// Comando (dalla radice del repo, emulatore avviato, Supabase locale acceso):
 //   patrol test --device emulator-5554 \
 //     -t patrol_test/utenza/tc_1_1_8_conferma_ruolo_gestore_test.dart \
 //     --dart-define-from-file=config.json
@@ -16,6 +16,7 @@ import 'package:kickly/features/strutture/presentation/dashboard_gestore.dart';
 import 'package:kickly/features/utenza/presentation/form_player_card.dart';
 import 'package:patrol/patrol.dart';
 
+import 'dati_prova_registrazione_gestore.dart';
 import 'supporto_registrazione.dart';
 
 void main() {
@@ -33,6 +34,11 @@ void main() {
     $,
   ) async {
     const String email = 'arechi.gestione@gmail.com';
+
+    // Preparazione: l'account non deve esistere; lo si cancella anche a fine
+    // test, cosi' il lancio successivo riparte dallo stesso stato.
+    await eliminaAccountGestore();
+    addTearDown(eliminaAccountGestore);
 
     await apriRegistrazione($);
     await compilaRegistrazione(
