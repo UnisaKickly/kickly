@@ -10,8 +10,13 @@ void main() {
     // Preparazione TCS: Giocatore autenticato, partita Aperta a 6/10 e
     // partecipazione del Giocatore già confermata.
     // Oracolo TCS: nessuna seconda iscrizione, conteggio 6/10 e avviso.
-    await avviaAppEAccedi($);
-    await apriPartitaDiProva($, '3.2_1');
+    final ScenarioRsvp scenario = await preparaScenarioRsvp(
+      statoPartita: 'Aperta',
+      confermati: 6,
+      giocatoreIscritto: true,
+    );
+    await avviaAppEAccedi($, scenario);
+    await apriPartitaDiProva($, scenario);
     await verificaConteggioPartecipanti($, 6);
     verificaConfermaAbilitata($);
 

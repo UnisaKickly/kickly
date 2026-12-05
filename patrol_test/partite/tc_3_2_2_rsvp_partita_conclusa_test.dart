@@ -11,8 +11,13 @@ void main() {
   ) async {
     // Preparazione TCS: Giocatore non iscritto, dettaglio di partita
     // Conclusa. Oracolo TCS: l'RSVP non viene registrato e compare un errore.
-    await avviaAppEAccedi($);
-    await apriPartitaDiProva($, '3.2_2');
+    final ScenarioRsvp scenario = await preparaScenarioRsvp(
+      statoPartita: 'Conclusa',
+      confermati: 8,
+      giocatoreIscritto: false,
+    );
+    await avviaAppEAccedi($, scenario);
+    await apriPartitaDiProva($, scenario, disputate: true);
     final String conteggioPrima = await leggiConteggioPartecipanti($);
 
     // Il tap è intenzionale anche se la UI dovesse disabilitare il pulsante:

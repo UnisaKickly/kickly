@@ -10,8 +10,13 @@ void main() {
     // Preparazione TCS: Giocatore non iscritto, partita Completa a 10/10.
     // Oracolo TCS: iscrizione rifiutata, conteggio invariato e avviso
     // «Partita al completo».
-    await avviaAppEAccedi($);
-    await apriPartitaDiProva($, '3.2_3');
+    final ScenarioRsvp scenario = await preparaScenarioRsvp(
+      statoPartita: 'Completa',
+      confermati: 10,
+      giocatoreIscritto: false,
+    );
+    await avviaAppEAccedi($, scenario);
+    await apriPartitaDiProva($, scenario);
     await verificaConteggioPartecipanti($, 10);
     expect($('Completa'), findsOneWidget);
 
