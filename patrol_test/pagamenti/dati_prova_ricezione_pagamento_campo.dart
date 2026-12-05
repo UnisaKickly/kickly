@@ -12,11 +12,13 @@
 // questo verificaConfigurazioneLocale rifiuta qualsiasi URL che non sia il
 // backend locale, cosi' il seed non puo' mai scrivere sul progetto online.
 //
-// Tutti i dati sono fittizi: email sul dominio riservato `.test`, password di
-// prova, id generati dal database a ogni esecuzione (nessuna dipendenza
-// dall'ordine dei test). Dalla TCS vengono partita (Calcetto 5 vs 5), struttura
-// e campo (Centro Sportivo Arechi, Campo 2), tariffa (€ 60,00), numero di
-// quote (10) e netto Gestore (€ 57,00 al 5% di commissione).
+// Tutti i dati sono fittizi (l'unica eccezione e' l'id dell'account Connect di
+// test, vedi idAccountStripeTest): email sul dominio riservato `.test`,
+// password di prova, id generati dal database a ogni esecuzione (nessuna
+// dipendenza dall'ordine dei test). Dalla TCS vengono partita (Calcetto 5 vs
+// 5), struttura e campo (Centro Sportivo Arechi, Campo 2), tariffa
+// (€ 60,00), numero di quote (10) e netto Gestore (€ 57,00 al 5% di
+// commissione).
 //
 // Evento della TCS (versamento di una quota): e' una scelta del piano
 // approvato di KCK-338, non una decisione dei PM. Il test porta la quota a
@@ -43,6 +45,15 @@ const String urlSupabase = String.fromEnvironment('SUPABASE_URL');
 /// ~/kickly-test/config.locale.json): mai nel repository.
 const String chiaveServiceRole = String.fromEnvironment(
   'KICKLY_TEST_SERVICE_ROLE_KEY',
+);
+
+/// Id di un account Stripe Connect di TEST del tester (voce
+/// KICKLY_TEST_STRIPE_ACCOUNT_ID del config locale fuori dalla repo,
+/// decisione dei PM su KCK-379): serve perche' l'accredito di TC_5.2_4 parte
+/// davvero verso Stripe. Non e' un segreto, ma e' personale e non va nella
+/// repo. Se manca, il seed usa l'id fittizio `acct_test_<id>`.
+const String idAccountStripeTest = String.fromEnvironment(
+  'KICKLY_TEST_STRIPE_ACCOUNT_ID',
 );
 
 /// Password fittizia degli account creati dal seed.
@@ -149,11 +160,13 @@ class ScenarioRicezionePagamento {
   /// Porta il backend nella pre-condizione della TCS: partita Completa con
   /// [quoteVersate] quote su 10 gia' versate.
   ///
-  /// Con [accountPagamentiCollegato] il Gestore ha un id di account di
-  /// pagamento FITTIZIO (`acct_test_<id>`): rappresenta nel database
-  /// "collegato e valido" ma non e' un vero account Stripe, cosa oggi
-  /// irrilevante perche' nessuno chiama il fornitore. Senza, l'id e' NULL
-  /// ("non collegato", TC_5.2_2).
+  /// Con [accountPagamentiCollegato] il Gestore ha come id di account di
+  /// pagamento [idAccountStripeTest], un account Connect di test reale
+  /// ("collegato e valido"): dopo KCK-379 l'ultimo versamento fa partire un
+  /// transfer Stripe verso quell'account. Se la voce manca nel config si usa
+  /// l'id FITTIZIO `acct_test_<id>`, con cui Stripe rifiuta il transfer.
+  /// Senza [accountPagamentiCollegato] l'id e' NULL ("non collegato",
+  /// TC_5.2_2).
   Future<void> prepara({
     required bool accountPagamentiCollegato,
     required int quoteVersate,
@@ -164,7 +177,9 @@ class ScenarioRicezionePagamento {
     gestoreId = await _creaUtente(emailGestore, 'Gestore', 'Prova');
     await _completaOnboarding(gestoreId, 'GestoreCampo', 'gestore_campo', {
       'id_account_pagamenti': accountPagamentiCollegato
-          ? 'acct_test_$_idEsecuzione'
+          ? (idAccountStripeTest.isNotEmpty
+                ? idAccountStripeTest
+                : 'acct_test_$_idEsecuzione')
           : null,
     });
     giocatoriId = [];
