@@ -171,8 +171,10 @@ class GestionePartecipazioneControl {
             stackTrace: stackTrace,
           );
         } finally {
+          // Non si attende close(): dentro onCancel il suo future dipende
+          // da onCancel stesso e bloccherebbe lo smontaggio della schermata.
           if (!controller.isClosed) {
-            await controller.close();
+            unawaited(controller.close());
           }
         }
       },
