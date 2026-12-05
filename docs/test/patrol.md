@@ -134,7 +134,7 @@ patrol test --device emulator-5554 -t patrol_test/partite/tc_3_2_1_rsvp_duplicat
 
 I test che creano o cancellano dati da soli usano la service role e quindi
 girano **solo** sul Supabase locale, mai sul progetto online: oggi TC_1.1_4,
-TC_1.1_7 e TC_1.1_8 (KCK-328) , i test RSVP (TC_3.2) e i test RF_POS_1 (TC_4.1). Il test rifiuta di
+TC_1.1_7 e TC_1.1_8 (KCK-328), i test RSVP (TC_3.2) e i test RF_POS_1 (TC_4.1). Il test rifiuta di
 partire se `SUPABASE_URL` non e' locale (host `127.0.0.1`, `localhost` o
 `10.0.2.2`, porta 54321). Servono Docker Desktop e la Supabase CLI.
 
