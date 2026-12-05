@@ -105,6 +105,7 @@ void main() {
     );
     await $(_chiaveErroreVoto).waitUntilVisible();
 
+    expect($(_chiaveErroreVoto).text, contains('espresso'));
     expect(await scenario.votoDiDavide(), scenario.idLuca);
   });
 
@@ -137,7 +138,6 @@ void main() {
     await _avviaAppEAccedi($, scenario);
     await _apriPartitaDaLista($, scenario, disputate: true);
     await _apriSezioneVoto($);
-    await _selezionaGiocatore($, scenario.idUltimaPartecipazione);
 
     expect(
       $(Key('form_voto_mvp_giocatore_${scenario.idPartecipazioneLuca}')),
@@ -212,6 +212,7 @@ void main() {
       );
       await $(_chiaveErroreVoto).waitUntilVisible();
       expect($(_chiaveErroreVoto).text, contains('Problema di connessione'));
+      expect($(_chiaveErroreVoto).text, contains('riprova'));
       expect($('Voto registrato'), findsNothing);
     } finally {
       await $.platform.mobile.disableAirplaneMode();
