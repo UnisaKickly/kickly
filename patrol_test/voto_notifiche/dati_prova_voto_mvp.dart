@@ -69,7 +69,7 @@ void verificaConfigurazioneLocaleVotoMvp() {
 /// Rappresenta una partita fittizia e i dati collegati per un solo test.
 ///
 /// Ogni esecuzione crea account e identificativi nuovi; [pulisci] elimina la
-/// partita, l'eventuale lega e gli account anche se la preparazione si arresta.
+/// partita e gli account anche se la preparazione si arresta.
 class ScenarioVotoMVP {
   /// Inizializza lo scenario con client e suffisso univoco per isolare i dati
   /// di ogni test e usare solo il backend locale verificato da [nuovo].
@@ -98,7 +98,6 @@ class ScenarioVotoMVP {
   late final String idGestore;
   late final String idCampo;
   late final String idPartita;
-  String? idLega;
   late final String statoPartita;
   late final String emailVotante;
 
@@ -110,9 +109,6 @@ class ScenarioVotoMVP {
 
   /// Restituisce l'identificativo tecnico del candidato Marco.
   String get idMarco => _giocatoriId['marco']!;
-
-  /// Restituisce l'identificativo della Giocatrice non partecipante Giulia.
-  String get idGiulia => _giocatoriId['giulia']!;
 
   /// Restituisce l'identificativo del Giocatore non partecipante Paolo.
   String get idPaolo => _giocatoriId['paolo']!;
@@ -136,15 +132,11 @@ class ScenarioVotoMVP {
       _partecipazioniId[_giocatoriId[alias]!]!,
   ];
 
-  /// Nome della lega di prova visualizzata nella tab Leghe per TC_4.1_3.
-  String get nomeLega => 'Lega prova MVP $_suffisso';
-
   /// Crea account, partita, campo, votazione e condizioni specifiche del TC.
   Future<void> prepara({
     required String statoPartita,
     required bool votazioneAperta,
     bool votoPrecedente = false,
-    bool legaPerAccessoNonPartecipante = false,
   }) async {
     this.statoPartita = statoPartita;
 
@@ -156,17 +148,8 @@ class ScenarioVotoMVP {
       final (String nome, String cognome) = _nomiPartecipanti[indice];
       _giocatoriId[alias] = await _creaGiocatore(alias, nome, cognome);
     }
-    _giocatoriId['giulia'] = await _creaGiocatore('giulia', 'Giulia', 'Neri');
     _giocatoriId['paolo'] = await _creaGiocatore('paolo', 'Paolo', 'Verdi');
-    emailVotante = legaPerAccessoNonPartecipante
-        ? _email('giulia')
-        : _email('davide');
-
-    if (legaPerAccessoNonPartecipante) {
-      idLega = await _creaLegaFittizia();
-    } else {
-      idLega = null;
-    }
+    emailVotante = _email('davide');
 
     idCampo =
         (await _client
@@ -192,10 +175,9 @@ class ScenarioVotoMVP {
                 .from('partita')
                 .insert({
                   'giocatore_id': idDavide,
-                  'lega_id': idLega,
                   'data_ora': inizioPartita.toIso8601String(),
                   'tipologia': '5v5',
-                  'privacy': idLega == null ? 'pubblica' : 'privata',
+                  'privacy': 'pubblica',
                   'num_partecipanti_richiesti': 10,
                   'stato': statoPartita,
                 })
@@ -216,7 +198,7 @@ class ScenarioVotoMVP {
       'netto_gestore': 57,
     });
 
-    await _creaPartecipazioni(legaPerAccessoNonPartecipante);
+    await _creaPartecipazioni();
 
     if (conclusa) {
       final DateTime scadenza = votazioneAperta
@@ -266,49 +248,34 @@ class ScenarioVotoMVP {
   String? idPartecipazionePerGiocatore(String idGiocatore) =>
       _partecipazioniId[idGiocatore];
 
-  /// Rimuove i dati dipendenti e gli account creati per lo scenario.
+  /// Rimuove gli account creati per lo scenario.
+  ///
+  /// Le FK delle migration sono tutte ON DELETE CASCADE verso account e
+  /// giocatore: eliminando Davide (organizzatore) spariscono partita,
+  /// prenotazione, partecipazione, votazione_mvp e preferenza_voto_mvp; il
+  /// gestore porta con se' il campo. Non servono quindi delete espliciti, ma
+  /// un deleteUser fallito non deve lasciare gli altri account: si prosegue e
+  /// l'errore viene rilanciato alla fine.
   Future<void> pulisci() async {
+    Object? primoErrore;
     try {
-      final String? lega = idLega;
-      if (lega != null) {
-        await _client.from('lega').delete().eq('id', lega);
-      }
-      if (_utentiCreati.isNotEmpty) {
-        for (final String id in _utentiCreati.reversed) {
+      for (final String id in _utentiCreati.reversed) {
+        try {
           await _client.auth.admin.deleteUser(id);
+        } catch (errore) {
+          primoErrore ??= errore;
         }
       }
     } finally {
       await _client.dispose();
     }
+    if (primoErrore != null) {
+      throw StateError('Pulizia scenario incompleta: $primoErrore');
+    }
   }
 
-  /// Crea una lega privata fittizia con Giulia membro ma non partecipante.
-  Future<String> _creaLegaFittizia() async {
-    final String id =
-        (await _client
-                .from('lega')
-                .insert({
-                  'nome': nomeLega,
-                  'tipologia_match': '5v5',
-                  'privacy': 'privata',
-                })
-                .select('id')
-                .single())['id']
-            as String;
-    await _client.from('membro_lega').insert([
-      {'lega_id': id, 'giocatore_id': idDavide},
-      {'lega_id': id, 'giocatore_id': idGiulia},
-    ]);
-    await _client.from('amministratore_lega').insert({
-      'lega_id': id,
-      'giocatore_id': idDavide,
-    });
-    return id;
-  }
-
-  /// Crea i dieci partecipanti confermati, mantenendo Giulia e Paolo fuori.
-  Future<void> _creaPartecipazioni(bool legaPerAccessoNonPartecipante) async {
+  /// Crea i dieci partecipanti confermati, mantenendo Paolo fuori.
+  Future<void> _creaPartecipazioni() async {
     await _client.from('partecipazione').insert([
       for (final String alias in _aliasPartecipanti.skip(1))
         {
@@ -324,13 +291,6 @@ class ScenarioVotoMVP {
         .eq('partita_id', idPartita);
     for (final Map<String, dynamic> riga in righe) {
       _partecipazioniId[riga['giocatore_id'] as String] = riga['id'] as String;
-    }
-
-    if (legaPerAccessoNonPartecipante) {
-      // La sola appartenenza di Giulia alla lega non crea una partecipazione.
-      if (_partecipazioniId.containsKey(idGiulia)) {
-        throw StateError('Giulia non deve partecipare alla partita del TC.');
-      }
     }
   }
 

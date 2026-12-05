@@ -63,6 +63,7 @@ void main() {
     await _avviaAppEAccedi($, scenario);
     await _apriPartitaDaLista($, scenario);
 
+    await _attendiCaricamentoDettaglio($);
     expect($("Vota l'MVP"), findsNothing);
     expect(await scenario.votoDiDavide(), isNull);
   });
@@ -83,6 +84,7 @@ void main() {
     await _avviaAppEAccedi($, scenario);
     await _apriPartitaDaLista($, scenario, disputate: true);
 
+    await _attendiCaricamentoDettaglio($);
     expect($("Vota l'MVP"), findsNothing);
     expect(await scenario.votoDiDavide(), isNull);
   });
@@ -246,7 +248,6 @@ Future<ScenarioVotoMVP> _preparaScenario({
   required String statoPartita,
   required bool votazioneAperta,
   bool votoPrecedente = false,
-  bool legaPerAccessoNonPartecipante = false,
 }) async {
   final ScenarioVotoMVP scenario = ScenarioVotoMVP.nuovo();
   addTearDown(scenario.pulisci);
@@ -254,7 +255,6 @@ Future<ScenarioVotoMVP> _preparaScenario({
     statoPartita: statoPartita,
     votazioneAperta: votazioneAperta,
     votoPrecedente: votoPrecedente,
-    legaPerAccessoNonPartecipante: legaPerAccessoNonPartecipante,
   );
   return scenario;
 }
@@ -301,6 +301,17 @@ Future<void> _apriPartitaDaLista(
   );
   await partita.tap();
   await $(DettaglioPartita).waitUntilVisible();
+}
+
+/// Attende che il dettaglio abbia finito di caricare prima di asserire
+/// l'ASSENZA di un comando: senza questa attesa `findsNothing` potrebbe passare
+/// solo perche' il pulsante non e' ancora comparso. La barra di avanzamento
+/// della squadra compare a stream posti letto e il `pumpAndSettle` chiude il
+/// FutureBuilder di "Vota l'MVP".
+Future<void> _attendiCaricamentoDettaglio(PatrolIntegrationTester $) async {
+  await $(const ValueKey('dettaglio_partita_squadra')).waitUntilVisible();
+  await $(LinearProgressIndicator).waitUntilVisible();
+  await $.pumpAndSettle();
 }
 
 /// Costruisce il finder della card associata all'identificativo fittizio.
