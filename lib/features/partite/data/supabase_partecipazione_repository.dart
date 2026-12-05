@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -87,20 +88,20 @@ class SupabasePartecipazioneRepository implements PartecipazioneRepository {
     // ignore: close_sinks
     late StreamController<List<Partecipazione>> controller;
     RealtimeChannel? channel;
+    var cancellato = false;
 
     /// Aggiorna lo stream rileggendo lo stato persistito dopo un evento.
     Future<void> refresh() async {
+      if (cancellato || controller.isClosed) return;
       try {
         final partecipazioni = await findByPartita(partitaId);
-        if (!controller.isClosed) {
-          controller.add(partecipazioni);
-        }
+        if (cancellato || controller.isClosed) return;
+        controller.add(partecipazioni);
       } catch (error, stackTrace) {
-        if (!controller.isClosed) {
-          controller.addError(
-            translateSupabaseError(error, stackTrace: stackTrace),
-          );
-        }
+        if (cancellato || controller.isClosed) return;
+        controller.addError(
+          translateSupabaseError(error, stackTrace: stackTrace),
+        );
       }
     }
 
@@ -118,28 +119,55 @@ class SupabasePartecipazioneRepository implements PartecipazioneRepository {
                 value: partitaId,
               ),
               callback: (_) {
+                if (cancellato || controller.isClosed) return;
                 unawaited(refresh());
               },
             )
             .subscribe((status, [error]) {
+              if (cancellato || controller.isClosed) return;
               if (status == RealtimeSubscribeStatus.channelError ||
                   status == RealtimeSubscribeStatus.timedOut) {
-                if (!controller.isClosed) {
-                  controller.addError(
-                    translateSupabaseError(
-                      error ?? StateError('Realtime partecipazioni non attivo'),
-                    ),
-                  );
-                }
+                controller.addError(
+                  translateSupabaseError(
+                    error ?? StateError('Realtime partecipazioni non attivo'),
+                  ),
+                );
               }
             });
         unawaited(refresh());
       },
       onCancel: () async {
+        // Impedisce a refresh e callback gia' accodati di emettere dopo la
+        // cancellazione, anche se la chiusura del canale richiede del tempo.
+        cancellato = true;
         final activeChannel = channel;
         channel = null;
-        if (activeChannel != null) {
-          await activeChannel.unsubscribe();
+        try {
+          if (activeChannel != null) {
+            final status = await _client.removeChannel(activeChannel);
+            if (status != 'ok') {
+              developer.log(
+                'Chiusura del canale Realtime partecipazioni non riuscita.',
+                name: 'SupabasePartecipazioneRepository',
+                error: status,
+              );
+            }
+          }
+        } catch (error, stackTrace) {
+          // La teardown non deve propagare errori asincroni al widget che
+          // ha gia' cancellato la sottoscrizione.
+          developer.log(
+            'Errore durante la chiusura del canale Realtime partecipazioni.',
+            name: 'SupabasePartecipazioneRepository',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        } finally {
+          // Non si attende close(): dentro onCancel il suo future dipende
+          // da onCancel stesso e bloccherebbe lo smontaggio della schermata.
+          if (!controller.isClosed) {
+            unawaited(controller.close());
+          }
         }
       },
     );
