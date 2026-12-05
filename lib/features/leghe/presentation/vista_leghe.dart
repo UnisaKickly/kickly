@@ -7,7 +7,8 @@
 // Control (DG9). "Unisciti" apre FormAdesioneLega (KCK-312).
 //
 // Ricerca delle leghe pubbliche (UC_LEG_1 A1, KCK-372): "Cerca leghe
-// pubbliche" mostra in questa stessa sezione il campo di ricerca e l'elenco.
+// pubbliche", sotto i pulsanti Crea lega e Unisciti, mostra in questa stessa
+// sezione il campo di ricerca e l'elenco.
 // Ordine delle chiamate: VistaLeghe ->
 // GestioneAdesioneControl.cercaLeghePubbliche() ->
 // LegaRepository.findPubbliche(); toccando una lega: VistaLeghe ->
@@ -294,13 +295,10 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
           ),
         ],
       ),
-      const SizedBox(height: 24),
-      Text('PARTECIPAZIONI ATTIVE', style: testo.labelMedium),
-      const SizedBox(height: 12),
-      ..._contenuto(testo),
-      const SizedBox(height: 12),
-      // UC_LEG_1 A1: ricerca globale delle leghe pubbliche, a cui si
-      // accede senza codice d'invito (UI_LEG_1, link sotto l'elenco).
+      // UC_LEG_1 A1: ricerca globale delle leghe pubbliche, a cui si accede
+      // senza codice d'invito. Sta sotto i pulsanti e non in fondo all'elenco
+      // (come nel mock-up UI_LEG_1): con molte leghe il link finirebbe fuori
+      // schermo e la lista, costruita a richiesta, non lo avrebbe in pagina.
       Align(
         alignment: Alignment.centerLeft,
         child: TextButton(
@@ -309,6 +307,10 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
           child: const Text('Cerca leghe pubbliche'),
         ),
       ),
+      const SizedBox(height: 12),
+      Text('PARTECIPAZIONI ATTIVE', style: testo.labelMedium),
+      const SizedBox(height: 12),
+      ..._contenuto(testo),
     ];
   }
 
