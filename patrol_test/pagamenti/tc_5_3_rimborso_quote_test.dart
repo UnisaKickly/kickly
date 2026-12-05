@@ -25,6 +25,9 @@ void main() {
   patrolTest('tc_5_3_1_annullamento_oltre_tempo_limite', ($) async {
     final ScenarioRimborsoQuote scenario = ScenarioRimborsoQuote.nuovo();
     addTearDown(scenario.pulisci);
+    addTearDown(() async {
+      await $.tester.pumpWidget(const SizedBox.shrink());
+    });
     await scenario.preparaTc531();
 
     // Avvia l'app reale e accede come Organizzatore della partita fittizia.
@@ -55,7 +58,7 @@ void main() {
     );
     await $(cardPartita).tap();
     await $('Dettaglio partita').waitUntilVisible();
-    expect($('Calcetto 5 vs 5'), findsOneWidget);
+    expect($('Calcetto 5v5'), findsOneWidget);
     expect($('Campo 2 · Centro Sportivo Arechi'), findsOneWidget);
 
     // Oracolo TCS sulla UI e sul DB: non si può avviare l'annullamento, la

@@ -16,7 +16,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
-    show AdminUserAttributes, AuthClientOptions, SupabaseClient;
+    show AdminUserAttributes, AuthClientOptions, Supabase, SupabaseClient;
 
 /// Indirizzo dell'istanza Supabase letto dal config passato con
 /// --dart-define-from-file.
@@ -127,8 +127,9 @@ class ScenarioRimborsoQuote {
   /// Identificativo della Prenotazione associata alla partita.
   late String prenotazioneId;
 
-  /// Identificativi delle quote ordinati come [giocatoriId].
-  late List<String> quoteId;
+  /// Identificativi delle quote ordinati come [giocatoriId]; vuoto prima
+  /// della preparazione, così la pulizia può essere invocata anche prima.
+  List<String> quoteId = <String>[];
 
   /// Prepara TC_5.3_1: partita confermata con inizio entro le prossime 24 ore,
   /// tutte le quote pagate e prenotazione confermata.
@@ -238,6 +239,11 @@ class ScenarioRimborsoQuote {
   Future<void> pulisci() async {
     if (_pulito) return;
     try {
+      try {
+        await Supabase.instance.client.auth.signOut();
+      } on Object catch (errore) {
+        debugPrint('AVVISO pulizia KCK-339: sessione app non chiusa: $errore');
+      }
       if (quoteId.isNotEmpty) {
         try {
           await _client
