@@ -8,7 +8,7 @@
 # Cosa controlla, in ordine:
 #   1. formattazione del codice (dart format)
 #   2. analisi statica (flutter analyze, regole in analysis_options.yaml)
-#   3. test automatici (flutter test)
+#   3. test automatici (flutter test); la coverage non e' piu' misurata (KCK-310)
 #   4. che l'app compili davvero (build web)
 #
 # Se la CI fallisce: aprite il job rosso nella tab "Checks" della PR, leggete
