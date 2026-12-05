@@ -1,3 +1,10 @@
+// Test di sistema Patrol di RF_PAR_2 (KCK-334): TC_3.2_1, 3.2_4, 3.2_5, 3.2_6.
+//
+// TC_3.2_2 e TC_3.2_3 non sono automatizzati: la pre-condizione e' un Giocatore
+// non iscritto che apre il dettaglio di una partita Conclusa o Completa, ma la
+// UI non offre questo percorso (la sezione Partite mostra le partite proprie e
+// le pubbliche con posti liberi). Limite di navigazione, vedi KCK-380; stessa
+// scelta di TC_4.1_3 in KCK-336.
 import 'dart:math';
 
 import 'package:flutter/material.dart';

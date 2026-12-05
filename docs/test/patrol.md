@@ -115,7 +115,7 @@ anche `macos` e `chrome`): senza, Patrol chiede in modo interattivo quale usare.
 - `patrol_test/test_bundle.dart` e' generato da Patrol a ogni esecuzione e non
   va committato.
 
-## Test RSVP (KCK-334, TC_3.2_1...6)
+## Test RSVP (KCK-334, TC_3.2_1, 3.2_4, 3.2_5, 3.2_6; TC_3.2_2 e 3.2_3 non automatizzati, KCK-380)
 
 I test in `patrol_test/partite/tc_3_2_*` non usano fixture condivise: ogni test
 crea con `ScenarioRsvp` (in `dati_prova_rsvp.dart`) account fittizi, partita,
