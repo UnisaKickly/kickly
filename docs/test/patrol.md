@@ -115,21 +115,58 @@ anche `macos` e `chrome`): senza, Patrol chiede in modo interattivo quale usare.
 - `patrol_test/test_bundle.dart` e' generato da Patrol a ogni esecuzione e non
   va committato.
 
-## Alternativa: backend locale
+## Backend locale (obbligatorio per i test che si preparano i dati)
 
-Con Docker Desktop e la Supabase CLI si puo' usare il backend locale
-(`supabase start`). In quel caso:
+I test che creano o cancellano dati da soli usano la service role e quindi
+girano **solo** sul Supabase locale, mai sul progetto online: oggi TC_1.1_4,
+TC_1.1_7 e TC_1.1_8 (KCK-328) e i test RF_POS_1 (TC_4.1). Il test rifiuta di
+partire se `SUPABASE_URL` non e' locale (host `127.0.0.1`, `localhost` o
+`10.0.2.2`, porta 54321). Servono Docker Desktop e la Supabase CLI.
 
-- il config va tenuto **fuori dal repo** (es. `~/kickly-test/config.emulatore.json`)
-  con `SUPABASE_URL=http://10.0.2.2:54321` (l'emulatore vede il Mac
-  all'indirizzo `10.0.2.2`) e la chiave anon/publishable data da `supabase status`;
-- Android blocca l'HTTP in chiaro: serve un `network_security_config` **solo per
-  la build di debug** (`android/app/src/debug/`) che lo permetta solo verso
-  `10.0.2.2`;
-- l'account di test si crea con la signup locale e l'onboarding con `psql` su
-  `postgresql://postgres:postgres@127.0.0.1:54322/postgres`.
+1. Dalla radice del repo avvia il backend, che applica le migration:
 
-Nello spike non e' stato provato: sul Mac di prova Docker non e' installato.
+   ```bash
+   supabase start
+   supabase status
+   ```
+
+   `supabase status` stampa l'URL, la chiave anon/publishable e la
+   `service_role`.
+
+2. Crea un config **fuori dal repo** (es. `~/kickly-test/config.emulatore.json`):
+
+   ```json
+   {
+     "SUPABASE_URL": "http://10.0.2.2:54321",
+     "SUPABASE_ANON_KEY": "<anon/publishable di supabase status>",
+     "KICKLY_TEST_SERVICE_ROLE_KEY": "<service_role di supabase status>"
+   }
+   ```
+
+   L'emulatore vede il computer all'indirizzo `10.0.2.2`. La chiave e'
+   quella del Supabase locale (valida solo sul tuo computer), ma non va
+   comunque mai scritta in repo, ticket o commit.
+
+3. Android blocca l'HTTP in chiaro: serve un `network_security_config`
+   **solo per la build di debug** (`android/app/src/debug/`) che lo permetta
+   verso `10.0.2.2`. Non e' nel repo: tienilo come modifica locale e non
+   committarlo.
+
+4. Lancia il test con quel config. Il test cancella e ricrea da solo i propri
+   dati: non serve nessuna pulizia manuale tra un lancio e l'altro.
+
+   ```bash
+   patrol test --device emulator-5554 \
+     -t patrol_test/utenza/tc_1_1_8_conferma_ruolo_gestore_test.dart \
+     --dart-define-from-file=$HOME/kickly-test/config.emulatore.json
+   ```
+
+   Per verificare la ripetibilita' di KCK-328 lancia due volte di seguito
+   TC_1.1_8, TC_1.1_7 e TC_1.1_4, in qualsiasi ordine: l'esito deve essere lo
+   stesso (TC_1.1_8 resta rosso finche' il bug KCK-376 non e' risolto).
+
+I test che non scrivono dati (per esempio TC_1.1_1...6) girano anche sul
+progetto online con il `config.json` descritto sopra.
 
 ## Problemi incontrati
 

@@ -1,14 +1,12 @@
 // Test di sistema TC_1.1_7 (RF_ACC_1, KCK-328), eseguito con Patrol sull'app
-// reale e sul backend Supabase del team (docs/test/patrol.md).
+// reale e sul Supabase locale (docs/test/patrol.md).
 //
-// Sta in un file a parte perche' crea l'account arechi.gestione@gmail.com:
-// va lanciato da solo, quando l'account NON esiste (pre-condizione della TCS).
-// Ordine di esecuzione con gli altri test che usano la stessa email:
-//   1. TC_1.1_7 (questo file): arechi.gestione non deve esistere;
-//   2. un PM cancella l'utente dalla dashboard Supabase;
-//   3. TC_1.1_8; 4. TC_1.1_4 (che richiede l'account gia' esistente).
+// Sta in un file a parte perche' crea l'account arechi.gestione@gmail.com e la
+// pre-condizione della TCS vuole che NON esista. Il test lo cancella prima di
+// partire e a fine esecuzione (dati_prova_registrazione_gestore.dart), quindi
+// si puo' ripetere e non dipende dall'ordine degli altri test.
 //
-// Comando (dalla radice del repo, emulatore avviato):
+// Comando (dalla radice del repo, emulatore avviato, Supabase locale acceso):
 //   patrol test --device emulator-5554 \
 //     -t patrol_test/utenza/tc_1_1_7_ruolo_non_confermato_test.dart \
 //     --dart-define-from-file=config.json
@@ -23,6 +21,7 @@ import 'package:kickly/features/strutture/presentation/dashboard_gestore.dart';
 import 'package:kickly/features/utenza/presentation/form_onboarding.dart';
 import 'package:patrol/patrol.dart';
 
+import 'dati_prova_registrazione_gestore.dart';
 import 'supporto_registrazione.dart';
 
 void main() {
@@ -42,6 +41,11 @@ void main() {
   patrolTest('tc_1_1_7_ruolo_non_confermato_riprende_scelta_ruolo', ($) async {
     const String email = 'arechi.gestione@gmail.com';
     const String password = 'Arechi2026';
+
+    // Preparazione: l'account non deve esistere; lo si cancella anche a fine
+    // test, cosi' il lancio successivo riparte dallo stesso stato.
+    await eliminaAccountGestore();
+    addTearDown(eliminaAccountGestore);
 
     await apriRegistrazione($);
     await compilaRegistrazione(
