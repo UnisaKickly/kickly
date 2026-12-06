@@ -171,6 +171,9 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
   bool? _confermaInCorso;
   String? _erroreRsvp;
   String? _esitoRsvp;
+  int? _postiDisponibiliDaRsvp;
+  String? _statoPartitaDaRsvp;
+  int? _ultimoNumeroPostiStream;
   int? _ultimoNumeroPostiOsservati;
 
   /// Vero dopo un annullamento eseguito da questa schermata (anche con
@@ -334,13 +337,13 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     try {
       final control = ref.read(gestionePartecipazioneControlProvider);
       final partitaId = widget.partita!.id;
-      if (conferma) {
-        await control.confermaPresenza(partitaId);
-      } else {
-        await control.ritiraPresenza(partitaId);
-      }
+      final esito = conferma
+          ? await control.confermaPresenza(partitaId)
+          : await control.ritiraPresenza(partitaId);
       if (!mounted) return;
       setState(() {
+        _postiDisponibiliDaRsvp = esito.postiRimasti;
+        _statoPartitaDaRsvp = esito.statoPartita;
         _esitoRsvp = conferma ? 'Presenza confermata.' : 'Presenza ritirata.';
         if (conferma) {
           _quotaGiocatore = _leggiQuotaGiocatore();
@@ -520,6 +523,9 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     setState(() {
       _erroreRsvp = null;
       _ultimoNumeroPostiOsservati = null;
+      _ultimoNumeroPostiStream = null;
+      _postiDisponibiliDaRsvp = null;
+      _statoPartitaDaRsvp = null;
       _streamPostiDisponibili = control.osservaPostiDisponibili(partita.id);
       _numeroRetryStream++;
     });
@@ -894,8 +900,19 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                     if (!snapshot.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
-
-                    final int postiDisponibili = snapshot.data!;
+                    final int postiDaStream = snapshot.data!;
+                    // Il repository scarta i refresh avviati prima dell'esito
+                    // RSVP: un conteggio diverso arriva da una lettura valida.
+                    if (_ultimoNumeroPostiStream != postiDaStream) {
+                      _ultimoNumeroPostiStream = postiDaStream;
+                      _postiDisponibiliDaRsvp = null;
+                      _statoPartitaDaRsvp = null;
+                    }
+                    final int postiDisponibili =
+                        _postiDisponibiliDaRsvp ?? postiDaStream;
+                    final bool partitaCompleta =
+                        _statoPartitaDaRsvp == StatoPartita.completa ||
+                        (_statoPartitaDaRsvp == null && postiDisponibili == 0);
                     _aggiornaQuotaSePartitaCompleta(postiDisponibili);
                     final int partecipantiConfermati =
                         widget.numPartecipantiRichiesti - postiDisponibili;
@@ -938,11 +955,11 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                         if (!(_partitaAnnullata && postiDisponibili == 0)) ...[
                           const SizedBox(height: 12),
                           Text(
-                            postiDisponibili == 0
+                            partitaCompleta
                                 ? 'Completa'
                                 : '$postiDisponibili posti liberi',
                             style: TextStyle(
-                              color: postiDisponibili == 0
+                              color: partitaCompleta
                                   ? ColoriKickly.accento
                                   : ColoriKickly.testoSecondario,
                               fontWeight: FontWeight.w700,
@@ -955,6 +972,8 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                 ),
               ),
             ),
+            if (_erroreRsvp != null) _messaggioErroreRsvp(_erroreRsvp!),
+            if (_esitoRsvp != null) _messaggioConfermaRsvp(_esitoRsvp!),
             if (!_accettaRisposte && !_partitaAnnullata)
               const Padding(
                 padding: EdgeInsets.only(top: 12),
@@ -967,8 +986,6 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
               ),
             _buildPulsanteVotaMvp(context),
             _buildPulsantePagaQuota(context),
-            if (_erroreRsvp != null) _messaggioErroreRsvp(_erroreRsvp!),
-            if (_esitoRsvp != null) _messaggioConfermaRsvp(_esitoRsvp!),
           ],
         ),
       ),
