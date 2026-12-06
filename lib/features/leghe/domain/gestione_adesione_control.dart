@@ -15,6 +15,19 @@ class CodiceInvitoNonValidoException extends AppException {
       );
 }
 
+/// Codice d'invito che non rispetta il formato definito in D29.
+///
+/// Permette alla GUI di distinguere un formato errato da un codice valido ma
+/// inesistente o scaduto.
+class CodiceInvitoFormatoNonValidoException extends AppException {
+  /// Crea l'errore leggibile mostrato quando il formato non e' valido.
+  CodiceInvitoFormatoNonValidoException()
+    : super(
+        message: 'Formato del codice invito non valido',
+        code: 'codice_invito_formato_non_valido',
+      );
+}
+
 /// Invito espresso con un codice esistente ma oltre la scadenza.
 ///
 /// Segnala l'E2 di UC_LEG_1 e impedisce l'adesione del Giocatore alla lega.
@@ -99,7 +112,7 @@ class GestioneAdesioneControl {
           (int carattere) =>
               !_caratteriCodice.contains(String.fromCharCode(carattere)),
         )) {
-      throw CodiceInvitoNonValidoException();
+      throw CodiceInvitoFormatoNonValidoException();
     }
 
     return _legaRepository.uniscitiConCodice(codiceNormalizzato, idGiocatore);
