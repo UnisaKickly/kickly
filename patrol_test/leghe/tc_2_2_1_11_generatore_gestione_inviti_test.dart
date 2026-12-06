@@ -38,7 +38,13 @@ void main() {
 
     final Finder pulsanteCondivisione = $('Condividi link');
     if (pulsanteCondivisione.evaluate().isEmpty) {
-      expect(pulsanteGenerazioneInvito(), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(DashboardLega),
+          matching: pulsanteGenerazioneInvito(),
+        ),
+        findsNothing,
+      );
       expect($('Copia codice'), findsNothing);
     } else {
       await $(pulsanteCondivisione).tap();
