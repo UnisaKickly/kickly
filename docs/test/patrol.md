@@ -202,6 +202,50 @@ partire se `SUPABASE_URL` non e' locale (host `127.0.0.1`, `localhost` o
 I test che non scrivono dati (per esempio TC_1.1_1...6) girano anche sul
 progetto online con il `config.json` descritto sopra.
 
+## Pagamenti (RF_PAG_1, RF_PAG_2, RF_PAG_3)
+
+I test in `patrol_test/pagamenti/` girano sul Supabase locale con la funzione
+`pagamenti` in esecuzione e la **sandbox Stripe in modalita' test**. Oltre al
+backend locale della sezione precedente servono:
+
+1. La funzione, con un file di variabili fuori dalla repo (nomi nel
+   `README.md` della funzione: `STRIPE_SECRET_KEY` con chiave `sk_test_`,
+   `STRIPE_WEBHOOK_SECRET` con un valore a scelta, gli URL di ritorno):
+
+   ```bash
+   npx supabase@3.2.0 functions serve pagamenti --env-file <file-env>
+   ```
+
+2. I due segreti del Vault locale (`kickly_url_funzioni` e
+   `kickly_chiave_service_role`, script nel `README.md` della funzione): senza
+   di essi la conferma della partita funziona ma l'accredito non parte
+   (TC_5.2_4). `supabase db reset` li cancella.
+3. Nel config locale, oltre a `SUPABASE_URL` (per questi test
+   `http://127.0.0.1:54321`, non `10.0.2.2`), alla chiave anon e alla
+   `KICKLY_TEST_SERVICE_ROLE_KEY`:
+   `KICKLY_TEST_STRIPE_WEBHOOK_SECRET` (lo stesso valore di
+   `STRIPE_WEBHOOK_SECRET`) e, facoltativo, `KICKLY_TEST_STRIPE_ACCOUNT_ID`
+   (id `acct_...` di un account Connect di test, serve a TC_5.2_4).
+4. `adb reverse tcp:54321 tcp:54321` dopo ogni avvio dell'emulatore.
+
+| TC | File | Come si produce l'esito del fornitore |
+|---|---|---|
+| TC_5.1_5, TC_5.1_7 | `tc_5_1_5_7_esito_pagamento_test.dart` | l'app crea una vera Checkout Session sulla sandbox; il test non paga ma consegna alla funzione l'evento firmato che manderebbe Stripe (`firma_webhook_stripe.dart`) e riporta l'app in primo piano |
+| TC_5.1_6 | `tc_5_1_5_7_esito_pagamento_test.dart` | modalita' aereo prima di «Conferma e paga» |
+| TC_5.2_3 | `tc_5_2_3_accredito_rifiutato_test.dart` | account di pagamento del Gestore con un id che Stripe non conosce |
+| TC_5.3_3 | `tc_5_3_3_rimborso_rifiutato_test.dart` | quote versate su una Checkout Session inesistente |
+
+TC_5.3_4 (rimborso confermato) resta non eseguito: serve un pagamento Stripe di
+test davvero completato sulla pagina di Checkout, che si apre nel browser.
+
+Comando di esempio:
+
+```bash
+patrol test --device emulator-5554 \
+  -t patrol_test/pagamenti/tc_5_1_5_7_esito_pagamento_test.dart \
+  --dart-define-from-file=$HOME/kickly-test/config.locale.json
+```
+
 ## Problemi incontrati
 
 - **Docker assente**: il piano iniziale prevedeva Supabase locale; sul Mac di
