@@ -69,14 +69,14 @@ class GestionePartecipazioneControl {
   ///
   /// Se la presenza era gia' confermata non succede nulla (TF_PAR_08): la
   /// Partecipazione e' univoca e il server non ne crea una seconda.
-  Future<void> confermaPresenza(String partitaId) {
+  Future<EsitoRsvp> confermaPresenza(String partitaId) {
     return _inviaRisposta(partitaId, 'conferma');
   }
 
   /// Ritira la presenza del Giocatore autenticato e libera il suo posto.
   ///
   /// Se la partita era "Completa" il server la riporta ad "Aperta" (TF_PAR_09).
-  Future<void> ritiraPresenza(String partitaId) {
+  Future<EsitoRsvp> ritiraPresenza(String partitaId) {
     return _inviaRisposta(partitaId, 'ritiro');
   }
 
@@ -186,14 +186,17 @@ class GestionePartecipazioneControl {
   ///
   /// Gli errori tecnici (rete, permessi) arrivano gia' come AppException dal
   /// repository e passano invariati alla GUI.
-  Future<void> _inviaRisposta(String partitaId, String risposta) async {
+  Future<EsitoRsvp> _inviaRisposta(String partitaId, String risposta) async {
     final esito = await partecipazioneRepository.registraRisposta(
       partitaId,
       risposta,
     );
-    switch (esito) {
+    switch (esito.esito) {
       case 'confermata' || 'ritirata' || 'gia_confermata':
-        return;
+        if (esito.postiRimasti == null || esito.statoPartita == null) {
+          throw AppException.unexpected(originalError: esito);
+        }
+        return esito;
       case 'partita_al_completo':
         throw PartitaAlCompletoException();
       case 'partita_non_aperta':

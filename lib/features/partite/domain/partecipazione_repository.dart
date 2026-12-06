@@ -1,5 +1,8 @@
 import 'partecipazione.dart';
 
+/// Esito RSVP restituito dal server con la disponibilità e lo stato correnti.
+typedef EsitoRsvp = ({String esito, int? postiRimasti, String? statoPartita});
+
 /// Contratto per le partecipazioni alle partite.
 ///
 /// Il client non scrive mai la tabella `partecipazione`: conferma e ritiro
@@ -32,7 +35,8 @@ abstract interface class PartecipazioneRepository {
   /// [risposta] e' `conferma` o `ritiro`. Il server serializza le richieste
   /// sulla partita (DG3) e restituisce il proprio esito: `confermata`,
   /// `ritirata`, `gia_confermata`, `partita_al_completo`,
-  /// `partita_non_aperta` o `partita_non_trovata`. Gli altri errori (rete,
-  /// autenticazione) arrivano come AppException.
-  Future<String> registraRisposta(String partitaId, String risposta);
+  /// `partita_non_aperta` o `partita_non_trovata`, insieme a posti rimasti e
+  /// stato corrente quando disponibili. Gli altri errori (rete, autenticazione)
+  /// arrivano come AppException.
+  Future<EsitoRsvp> registraRisposta(String partitaId, String risposta);
 }

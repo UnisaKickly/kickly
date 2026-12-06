@@ -291,24 +291,18 @@ Future<void> apriPartitaDiProva(
   await $('Dettaglio partita').waitUntilVisible();
 }
 
-/// Legge dalla schermata il contatore dei partecipanti confermati.
-Future<String> leggiConteggioPartecipanti(PatrolIntegrationTester $) async {
-  final RegExp formatoConteggio = RegExp(r'^\d+ di \d+$');
-  final Finder conteggio = find.byWidgetPredicate(
-    (Widget widget) =>
-        widget is Text && formatoConteggio.hasMatch(widget.data ?? ''),
-  );
-  final PatrolFinder testo = await $(conteggio)
-      .waitUntilVisible(description: 'Contatore dei partecipanti confermati');
-  return testo.text!;
-}
-
 /// Verifica il conteggio atteso dalla TCS dopo l'azione RSVP.
 Future<void> verificaConteggioPartecipanti(
   PatrolIntegrationTester $,
-  int attesi,
-) async {
-  expect(await leggiConteggioPartecipanti($), '$attesi di 10');
+  int confermati, {
+  int richiesti = 10,
+}) async {
+  final String testoAtteso = '$confermati di $richiesti';
+  final PatrolFinder conteggio = $(find.text(testoAtteso));
+  await conteggio.waitUntilVisible(
+    description: 'Contatore dei partecipanti: $testoAtteso',
+  );
+  expect(conteggio, findsOneWidget);
 }
 
 /// Verifica che il controllo RSVP «Ci sono» sia abilitato nella schermata.
