@@ -167,6 +167,88 @@ void main() {
         });
   }
 
+  /// Crea una partita pubblica per verificare l'elenco della Dashboard.
+  Partita partitaPubblica({
+    required String id,
+    required String stato,
+    required DateTime dataOra,
+  }) {
+    return Partita(
+      id: id,
+      giocatoreId: _organizzatore,
+      dataOra: dataOra,
+      tipologia: TipologiaPartita.cinqueVsCinque,
+      privacy: PrivacyPartita.pubblica,
+      numPartecipantiRichiesti: 10,
+      stato: stato,
+    );
+  }
+
+  group('visualizzaPartitePubbliche', () {
+    test('filtra gli stati e ordina per data crescente', () async {
+      final List<Partita> pubbliche = [
+        partitaPubblica(
+          id: 'conclusa-passata',
+          stato: StatoPartita.conclusa,
+          dataOra: _adesso.subtract(const Duration(days: 2)),
+        ),
+        partitaPubblica(
+          id: 'completa-futura-1',
+          stato: StatoPartita.completa,
+          dataOra: _adesso.add(const Duration(hours: 1)),
+        ),
+        partitaPubblica(
+          id: 'aperta-futura',
+          stato: StatoPartita.aperta,
+          dataOra: _adesso.add(const Duration(hours: 2)),
+        ),
+        partitaPubblica(
+          id: 'completa-futura-2',
+          stato: StatoPartita.completa,
+          dataOra: _adesso.add(const Duration(hours: 3)),
+        ),
+        partitaPubblica(
+          id: 'aperta-passata',
+          stato: StatoPartita.aperta,
+          dataOra: _adesso.subtract(const Duration(hours: 2)),
+        ),
+        partitaPubblica(
+          id: 'completa-passata',
+          stato: StatoPartita.completa,
+          dataOra: _adesso.subtract(const Duration(hours: 1)),
+        ),
+        partitaPubblica(
+          id: 'confermata-futura',
+          stato: StatoPartita.confermata,
+          dataOra: _adesso.add(const Duration(hours: 4)),
+        ),
+        partitaPubblica(
+          id: 'annullata-futura',
+          stato: StatoPartita.annullata,
+          dataOra: _adesso.add(const Duration(hours: 5)),
+        ),
+        partitaPubblica(
+          id: 'conclusa-futura',
+          stato: StatoPartita.conclusa,
+          dataOra: _adesso.add(const Duration(hours: 6)),
+        ),
+      ];
+      when(() => partitaRepository.findPubbliche())
+          .thenAnswer((_) async => pubbliche);
+
+      final List<Partita> risultato = await control
+          .visualizzaPartitePubbliche();
+
+      expect(risultato.map((Partita p) => p.id).toList(), [
+        'conclusa-passata',
+        'completa-futura-1',
+        'aperta-futura',
+        'completa-futura-2',
+        'conclusa-futura',
+      ]);
+    });
+  });
+
   group('UC_PAR_1 Creazione Partita (TC_3.1)', () {
     // TC_3.1_1 (DT2). Verifica che una data passata blocchi la creazione.
     // Preparazione: orologio al 02/12/2026 10:00; Campo Milone Sarno con slot

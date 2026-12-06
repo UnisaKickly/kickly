@@ -59,8 +59,8 @@ class _DashboardState extends ConsumerState<Dashboard> {
   /// crescente; null finche' non sono caricate.
   List<Partita>? _miePartite;
 
-  /// Partite pubbliche aperte, per data crescente; null finche' non sono
-  /// caricate.
+  /// Partite pubbliche consultabili, per data crescente; null finche' non
+  /// sono caricate.
   List<Partita>? _pubbliche;
 
   /// Account del Giocatore per la card della Home; null se non letto.
@@ -316,7 +316,7 @@ class _DashboardState extends ConsumerState<Dashboard> {
       const SizedBox(height: 12),
       _cardSezione(
         titolo: 'PARTITE APERTE VICINO A TE',
-        figli: _pubblicheNonMie().isEmpty
+        figli: _pubblicheAperteNonMie().isEmpty
             ? [
                 const Text(
                   'Nessuna partita pubblica con posti liberi al momento.',
@@ -324,7 +324,7 @@ class _DashboardState extends ConsumerState<Dashboard> {
                 ),
               ]
             : [
-                for (final Partita p in _pubblicheNonMie().take(3))
+                for (final Partita p in _pubblicheAperteNonMie().take(3))
                   _rigaPartita(p, conUnisciti: true),
                 _collegamento(
                   chiave: 'dashboard_mostra_tutte',
@@ -745,19 +745,40 @@ class _DashboardState extends ConsumerState<Dashboard> {
 
   /// Partite del Giocatore gia' giocate (Conclusa), dalla piu' recente.
   List<Partita> _disputate() {
-    return (_miePartite ?? const <Partita>[])
-        .where((Partita p) => p.stato == StatoPartita.conclusa)
-        .toList()
+    final List<Partita> miePartite = _miePartite ?? const <Partita>[];
+    final Set<String> mieiId = {for (final Partita p in miePartite) p.id};
+    final Map<String, Partita> perId = {
+      for (final Partita p in miePartite)
+        if (p.stato == StatoPartita.conclusa) p.id: p,
+    };
+    for (final Partita p in _pubbliche ?? const <Partita>[]) {
+      if (p.stato == StatoPartita.conclusa && !mieiId.contains(p.id)) {
+        perId.putIfAbsent(p.id, () => p);
+      }
+    }
+    return perId.values.toList()
       ..sort((Partita a, Partita b) => b.dataOra.compareTo(a.dataOra));
   }
 
-  /// Partite pubbliche che il Giocatore non ha gia' tra le sue.
+  /// Partite pubbliche future, Aperta o Completa, non gia' tra le proprie.
   List<Partita> _pubblicheNonMie() {
     final Set<String> mie = {
       for (final Partita p in _miePartite ?? const <Partita>[]) p.id,
     };
     return (_pubbliche ?? const <Partita>[])
-        .where((Partita p) => !mie.contains(p.id))
+        .where(
+          (Partita p) =>
+              !mie.contains(p.id) &&
+              (p.stato == StatoPartita.aperta ||
+                  p.stato == StatoPartita.completa),
+        )
+        .toList();
+  }
+
+  /// Partite pubbliche Aperta non gia' tra le proprie, mostrate nella Home.
+  List<Partita> _pubblicheAperteNonMie() {
+    return _pubblicheNonMie()
+        .where((Partita p) => p.stato == StatoPartita.aperta)
         .toList();
   }
 

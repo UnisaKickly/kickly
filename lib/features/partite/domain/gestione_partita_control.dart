@@ -371,13 +371,12 @@ class GestionePartitaControl {
       ..sort((Partita a, Partita b) => a.dataOra.compareTo(b.dataOra));
   }
 
-  /// Elenca le partite pubbliche con posti liberi per "Partite aperte
-  /// vicino a te" della dashboard (D4, UI_6).
+  /// Elenca le partite pubbliche consultabili nella Dashboard, ordinate per
+  /// data crescente.
   ///
-  /// `PartitaRepository.findPubbliche` esclude gia' le partite di lega; qui
-  /// restano solo le Aperta (una partita Completa non ha posti liberi) non
-  /// ancora iniziate secondo l'orologio del Control, ordinate per
-  /// [Partita.dataOra] crescente. Gli errori di rete arrivano come
+  /// `PartitaRepository.findPubbliche` esclude gia' le partite di lega. Qui
+  /// restano le Aperta e Completa non ancora iniziate secondo l'orologio del
+  /// Control e tutte le Conclusa. Gli errori di rete arrivano come
   /// AppException del repository.
   Future<List<Partita>> visualizzaPartitePubbliche() async {
     final DateTime adesso = _orologio();
@@ -385,7 +384,10 @@ class GestionePartitaControl {
     return partite
         .where(
           (Partita p) =>
-              p.stato == StatoPartita.aperta && p.dataOra.isAfter(adesso),
+              ((p.stato == StatoPartita.aperta ||
+                      p.stato == StatoPartita.completa) &&
+                  p.dataOra.isAfter(adesso)) ||
+              p.stato == StatoPartita.conclusa,
         )
         .toList()
       ..sort((Partita a, Partita b) => a.dataOra.compareTo(b.dataOra));
