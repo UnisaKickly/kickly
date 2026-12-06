@@ -72,8 +72,11 @@ Future<({String nome, String codice})> preparaLegaInvitiPerAmministratore(
   await avviaEAccedi($, emailAdmin, passwordAdmin);
   await apriLeghe($);
 
-  final String nome =
-      '$nomeLegaInvitiTcs ${DateTime.now().millisecondsSinceEpoch}';
+  // Il nome lega ha al massimo 30 caratteri (GestioneLegaControl.
+  // lunghezzaMassimaNome): con il timestamp in millisecondi (13 cifre) si
+  // arrivava a 32 e la creazione non andava a buon fine. Il suffisso breve di
+  // nomeUnivoco tiene il nome sotto il limite.
+  final String nome = nomeUnivoco(nomeLegaInvitiTcs);
   return creaLegaDaSezioneLeghe($, nome);
 }
 
