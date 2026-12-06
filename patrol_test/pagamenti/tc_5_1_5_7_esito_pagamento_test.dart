@@ -66,7 +66,12 @@ void main() {
   // tentativo entro il termine.
   patrolTest('tc_5_1_5_pagamento_rifiutato_quota_non_versata', ($) async {
     final _Preparazione prep = await _preparaScenario();
-    await _accediEApriRiepilogo($, prep.scenario);
+    final List<String> discrepanze = [];
+    final String? quoteMancantiErrate = await _accediEApriRiepilogo(
+      $,
+      prep.scenario,
+    );
+    if (quoteMancantiErrate != null) discrepanze.add(quoteMancantiErrate);
 
     await $('Conferma e paga').tap(settlePolicy: SettlePolicy.noSettle);
     final String sessione = await _attendiSessioneCheckout(prep);
@@ -86,8 +91,6 @@ void main() {
           'registrato il pagamento come fallito.',
     );
     await _tornaNellApp($);
-
-    final List<String> discrepanze = [];
 
     // UI_PAG_4: la schermata di esito negativo compare e segnala il mancato
     // addebito.
@@ -137,9 +140,12 @@ void main() {
   // prima di ripetere l'operazione.
   patrolTest('tc_5_1_6_esito_non_pervenuto_quota_non_versata', ($) async {
     final _Preparazione prep = await _preparaScenario();
-    await _accediEApriRiepilogo($, prep.scenario);
-
     final List<String> discrepanze = [];
+    final String? quoteMancantiErrate = await _accediEApriRiepilogo(
+      $,
+      prep.scenario,
+    );
+    if (quoteMancantiErrate != null) discrepanze.add(quoteMancantiErrate);
 
     // La rete cade subito prima della conferma. Le verifiche sul database
     // si fanno a rete ripristinata: il client di prova usa la stessa rete.
@@ -188,7 +194,12 @@ void main() {
   // mostra la conferma dell'avvenuto versamento.
   patrolTest('tc_5_1_7_pagamento_confermato_quota_versata', ($) async {
     final _Preparazione prep = await _preparaScenario();
-    await _accediEApriRiepilogo($, prep.scenario);
+    final List<String> discrepanze = [];
+    final String? quoteMancantiErrate = await _accediEApriRiepilogo(
+      $,
+      prep.scenario,
+    );
+    if (quoteMancantiErrate != null) discrepanze.add(quoteMancantiErrate);
 
     await $('Conferma e paga').tap(settlePolicy: SettlePolicy.noSettle);
     final String sessione = await _attendiSessioneCheckout(prep);
@@ -201,8 +212,6 @@ void main() {
       pagata: true,
     );
     await _tornaNellApp($);
-
-    final List<String> discrepanze = [];
 
     // UI_PAG_3: conferma dell'avvenuto versamento, con 2 quote mancanti.
     final bool conferma = await _attendi(
@@ -288,7 +297,7 @@ Future<_Preparazione> _preparaScenario() async {
 
 /// Avvia l'app, accede come Giocatore pagante e apre il riepilogo del
 /// pagamento (UI_PAG_2) dal dettaglio della partita.
-Future<void> _accediEApriRiepilogo(
+Future<String?> _accediEApriRiepilogo(
   PatrolIntegrationTester $,
   ScenarioRicezionePagamento scenario,
 ) async {
@@ -318,19 +327,17 @@ Future<void> _accediEApriRiepilogo(
   expect($('€ 6,00'), findsWidgets);
   // Il numero delle quote mancanti arriva da una lettura sul backend dopo che
   // il riepilogo e' gia' a schermo (nel frattempo l'app mostra «—»): si attende
-  // che compaia invece di leggerlo subito.
-  final bool numeroCaricato = await _attendi(
+  // che compaia invece di leggerlo subito. Se non e' 3 non si ferma il test:
+  // lo scenario sul DB e' gia' verificato (3 da versare) e il valore errato e'
+  // un difetto dell'app da riportare insieme agli altri esiti.
+  final bool numeroCorretto = await _attendi(
     $,
     () => _valoreQuoteMancanti() == '$_quoteMancantiPrima',
   );
-  expect(
-    numeroCaricato,
-    isTrue,
-    reason:
-        'Pre-condizione: nel riepilogo le quote mancanti devono essere 3 '
-        '(mostra: ${_valoreQuoteMancanti() ?? 'riga non trovata'}; '
-        'testi a schermo: ${_testiVisibili()}).',
-  );
+  if (numeroCorretto) return null;
+  return 'il riepilogo (UI_PAG_2) mostra '
+      '${_valoreQuoteMancanti() ?? 'nessun valore'} quote mancanti invece '
+      'di $_quoteMancantiPrima';
 }
 
 /// Testo mostrato accanto a «Quote ancora mancanti» nel riepilogo, oppure
