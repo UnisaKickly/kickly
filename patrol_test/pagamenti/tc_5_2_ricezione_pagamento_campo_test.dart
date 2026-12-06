@@ -30,9 +30,9 @@
 //   client service_role del test, perche' la push FCM non e' osservabile in
 //   modo affidabile sul dispositivo e l'app non ha una schermata delle
 //   notifiche (i mock-up UI_NOT_* non sono implementati).
-// - TC_5.2_3 (errore di comunicazione o accredito rifiutato dal fornitore) NON
-//   si automatizza: l'errore di Stripe non e' provocabile dall'interfaccia.
-//   Nessun test finto; nella tabella TIRT risulta "non eseguito".
+// - TC_5.2_3 (errore di comunicazione o accredito rifiutato dal fornitore) sta
+//   in tc_5_2_3_accredito_rifiutato_test.dart: il rifiuto si ottiene con un
+//   account Connect inesistente, che Stripe non accetta.
 // - Esiti attesi dopo KCK-379: TC_5.2_1, TC_5.2_2 e TC_5.2_4 passano. Il
 //   trigger di conferma scrive le notifiche partita_confermata e chiede
 //   l'accredito alla Edge Function pagamenti, che per TC_5.2_4 deve essere
@@ -141,7 +141,7 @@ void main() {
     expect(totaleAccreditato($), zeroEuro);
   });
 
-  // TC_5.2_3 (C12_TCS.md): non automatizzato, vedi il commento in testa.
+  // TC_5.2_3 (C12_TCS.md): in tc_5_2_3_accredito_rifiutato_test.dart.
 
   // TC_5.2_4 (C12_TCS.md), accredito confermato (test frame SQP2, SAG2,
   // EAC2).

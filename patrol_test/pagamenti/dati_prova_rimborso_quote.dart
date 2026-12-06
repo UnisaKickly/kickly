@@ -1,5 +1,5 @@
 // Dati di prova e passi comuni dei test di sistema del rimborso quote
-// (RF_PAG_3, TC_5.3_1 e TC_5.3_2 di docs/test/C12_TCS.md §1.5.3),
+// (RF_PAG_3, TC_5.3_1, TC_5.3_2 e TC_5.3_3 di docs/test/C12_TCS.md §1.5.3),
 // eseguiti con Patrol sul Supabase locale (KCK-339).
 //
 // Il client service_role serve solo a creare, controllare e cancellare le
@@ -171,6 +171,116 @@ class ScenarioRimborsoQuote {
       );
     }
     return Map<String, dynamic>.from(risposta.data as Map);
+  }
+
+  /// Prepara TC_5.3_3: partita Completa con 9 quote versate (9 x € 6,00 =
+  /// € 54,00) e la decima da versare con termine scaduto, cosi' il server
+  /// annulla la partita e prova a rimborsare le 9 quote.
+  ///
+  /// I 9 pagamenti sono transazioni `completata` che puntano a una Checkout
+  /// Session Stripe INESISTENTE (`cs_test_inesistente_...`): e' l'ingresso
+  /// "errore di comunicazione / rimborso rifiutato" della TCS, perche' Stripe
+  /// non trova il pagamento da rimborsare e il rimborso non puo' avvenire.
+  Future<void> preparaTc533() async {
+    await _preparaBase(inizioDopo: const Duration(days: 7));
+    final List<String> versate = quoteId.take(9).toList();
+    await _client.from('transazione').insert([
+      for (int indice = 0; indice < versate.length; indice++)
+        {
+          'quota_id': versate[indice],
+          'tipo': 'pagamento',
+          'importo': quotaIndividualeAttesa,
+          'stato': 'completata',
+          'data_esito': DateTime.now().toUtc().toIso8601String(),
+          'riferimento_esterno': 'cs_test_inesistente_${_idEsecuzione}_$indice',
+        },
+    ]);
+    for (final String id in versate) {
+      await _client
+          .from('quota')
+          .update({'stato_versamento': 'versata'})
+          .eq('id', id);
+    }
+    await _client
+        .from('quota')
+        .update({
+          'termine_versamento': DateTime.now()
+              .toUtc()
+              .subtract(const Duration(minutes: 1))
+              .toIso8601String(),
+        })
+        .eq('id', quoteId.last);
+    await verificaPrecondizioneTc533();
+    _preparato = true;
+  }
+
+  /// Verifica la pre-condizione della TCS di TC_5.3_3: partita Completa,
+  /// 9 quote versate per € 54,00, una quota da versare con termine scaduto e
+  /// nessun rimborso ancora registrato.
+  Future<void> verificaPrecondizioneTc533() async {
+    final String stato = await statoPartita();
+    final List<Map<String, dynamic>> righe = await _client
+        .from('quota')
+        .select('stato_versamento, termine_versamento, importo')
+        .inFilter('id', quoteId);
+    final List<Map<String, dynamic>> versate = righe
+        .where((r) => r['stato_versamento'] == 'versata')
+        .toList();
+    final List<Map<String, dynamic>> daVersare = righe
+        .where((r) => r['stato_versamento'] == 'da_versare')
+        .toList();
+    final double totaleVersato = versate.fold<double>(
+      0,
+      (somma, r) => somma + (r['importo'] as num).toDouble(),
+    );
+    final bool unaScaduta =
+        daVersare.length == 1 &&
+        !DateTime.parse(daVersare.single['termine_versamento'] as String)
+            .toUtc()
+            .isAfter(DateTime.now().toUtc());
+    final List<Map<String, dynamic>> rimborsi = await transazioniRimborso();
+    if (stato != 'Completa' ||
+        versate.length != 9 ||
+        totaleVersato != 54 ||
+        !unaScaduta ||
+        rimborsi.isNotEmpty) {
+      throw StateError(
+        'Precondizione TC_5.3_3 non raggiunta: stato=$stato, '
+        'versate=${versate.length} (€ $totaleVersato), '
+        'unaDaVersareScaduta=$unaScaduta, rimborsi=${rimborsi.length}.',
+      );
+    }
+  }
+
+  /// Invoca l'azione server KCK-361 dopo la pre-condizione di TC_5.3_3 e
+  /// restituisce la risposta della funzione (`partite_con_errore` conta le
+  /// partite per cui il rimborso non e' riuscito).
+  Future<Map<String, dynamic>> invocaAnnullamentoPerScadenzaTc533() async {
+    await verificaPrecondizioneTc533();
+    final risposta = await _client.functions.invoke(
+      'pagamenti',
+      body: {'azione': 'annulla_per_scadenza'},
+      headers: {'Authorization': 'Bearer $chiaveServiceRole'},
+    );
+    if (risposta.data is! Map) {
+      throw StateError(
+        'Risposta non valida da pagamenti: atteso un oggetto JSON.',
+      );
+    }
+    return Map<String, dynamic>.from(risposta.data as Map);
+  }
+
+  /// Stato di versamento di ogni quota della partita, nell'ordine dei
+  /// Giocatori (`versata`, `rimborsata`, `da_versare`...).
+  Future<List<String>> statiQuote() async {
+    final List<Map<String, dynamic>> righe = await _client
+        .from('quota')
+        .select('id, stato_versamento')
+        .inFilter('id', quoteId);
+    final Map<String, String> perId = {
+      for (final r in righe) r['id'] as String: r['stato_versamento'] as String,
+    };
+    return [for (final String id in quoteId) perId[id]!];
   }
 
   /// Verifica che la partita sia Completa, tutte le dieci quote siano non

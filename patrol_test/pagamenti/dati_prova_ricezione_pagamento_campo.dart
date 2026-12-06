@@ -1,6 +1,8 @@
 // Dati di prova, seed e passi comuni dei test di sistema della ricezione del
-// pagamento del campo (RF_PAG_2, TC_5.2_1, TC_5.2_2, TC_5.2_4 di
-// docs/test/C12_TCS.md §1.5.2), eseguiti con Patrol (KCK-338).
+// pagamento del campo (RF_PAG_2, TC_5.2_1, TC_5.2_2, TC_5.2_3, TC_5.2_4 di
+// docs/test/C12_TCS.md §1.5.2) e degli esiti di pagamento della quota
+// (RF_PAG_1, TC_5.1_5, TC_5.1_6, TC_5.1_7), eseguiti con Patrol (KCK-338,
+// KCK-337).
 //
 // Backend: Supabase LOCALE (decisione dei PM su KCK-338). Il seed usa la
 // chiave service_role, che sta SOLO nel config locale fuori dalla repo
@@ -34,7 +36,11 @@ import 'package:kickly/app.dart';
 import 'package:kickly/main.dart' as app;
 import 'package:patrol/patrol.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
-    show AdminUserAttributes, AuthClientOptions, SupabaseClient;
+    show
+        AdminUserAttributes,
+        AuthClientOptions,
+        FunctionException,
+        SupabaseClient;
 
 /// URL del backend, dallo stesso config dell'app
 /// (--dart-define-from-file=~/kickly-test/config.locale.json).
@@ -167,9 +173,15 @@ class ScenarioRicezionePagamento {
   /// l'id FITTIZIO `acct_test_<id>`, con cui Stripe rifiuta il transfer.
   /// Senza [accountPagamentiCollegato] l'id e' NULL ("non collegato",
   /// TC_5.2_2).
+  ///
+  /// Con [accountFittizio] si usa sempre l'id inesistente `acct_test_<id>`,
+  /// anche se il config contiene un account Connect vero: e' l'ingresso
+  /// "accredito rifiutato dal fornitore" di TC_5.2_3 (Stripe non conosce
+  /// l'account di destinazione e rifiuta il transfer).
   Future<void> prepara({
     required bool accountPagamentiCollegato,
     required int quoteVersate,
+    bool accountFittizio = false,
   }) async {
     // 1-2: Gestore e 10 Giocatori con onboarding completato (come in
     // docs/test/patrol.md: ruolo, specializzazione, fine onboarding).
@@ -177,7 +189,7 @@ class ScenarioRicezionePagamento {
     gestoreId = await _creaUtente(emailGestore, 'Gestore', 'Prova');
     await _completaOnboarding(gestoreId, 'GestoreCampo', 'gestore_campo', {
       'id_account_pagamenti': accountPagamentiCollegato
-          ? (idAccountStripeTest.isNotEmpty
+          ? (idAccountStripeTest.isNotEmpty && !accountFittizio
                 ? idAccountStripeTest
                 : 'acct_test_$_idEsecuzione')
           : null,
@@ -369,6 +381,67 @@ class ScenarioRicezionePagamento {
       .eq('prenotazione_id', prenotazioneId)
       .eq('tipo', 'accredito');
 
+  /// Email con cui fa il login il Giocatore numero [numero] (da 1 a 10): il
+  /// primo e' l'organizzatore, l'ultimo ha l'ultima quota da versare.
+  String emailGiocatore(int numero) =>
+      'giocatore$numero.$_idEsecuzione@kickly.test';
+
+  /// Stato di versamento della quota [quotaId] (`da_versare`, `versata`...).
+  Future<String> statoQuota(String quotaId) async =>
+      (await _client
+              .from('quota')
+              .select('stato_versamento')
+              .eq('id', quotaId)
+              .single())['stato_versamento']
+          as String;
+
+  /// Termine di versamento della quota [quotaId] (usato come pre-condizione:
+  /// il pagamento e' possibile solo a termine non scaduto).
+  Future<DateTime> termineQuota(String quotaId) async => DateTime.parse(
+    (await _client
+            .from('quota')
+            .select('termine_versamento')
+            .eq('id', quotaId)
+            .single())['termine_versamento']
+        as String,
+  ).toUtc();
+
+  /// Transazioni di tipo pagamento della quota [quotaId] (id, stato e id della
+  /// Checkout Session su Stripe, in `riferimento_esterno`).
+  Future<List<Map<String, dynamic>>> pagamentiDellaQuota(
+    String quotaId,
+  ) async => _client
+      .from('transazione')
+      .select('id, stato, riferimento_esterno')
+      .eq('quota_id', quotaId)
+      .eq('tipo', 'pagamento');
+
+  /// Chiede alla funzione `pagamenti`, come fa il trigger di conferma con la
+  /// chiave service_role, di disporre l'accredito della prenotazione, e
+  /// restituisce stato HTTP e codice d'errore della risposta (codice nullo se
+  /// l'accredito e' stato disposto). Serve a TC_5.2_3 per verificare che il
+  /// fornitore rifiuti davvero il transfer: un accredito che non compare solo
+  /// perche' la richiesta non e' mai partita non proverebbe nulla.
+  Future<({int stato, String? codice})> richiediAccredito() async {
+    try {
+      await _client.functions.invoke(
+        'pagamenti',
+        body: {
+          'azione': 'disponi_accredito',
+          'prenotazione_id': prenotazioneId,
+        },
+        headers: {'Authorization': 'Bearer $chiaveServiceRole'},
+      );
+      return (stato: 200, codice: null);
+    } on FunctionException catch (errore) {
+      final Object? dettagli = errore.details;
+      return (
+        stato: errore.status,
+        codice: dettagli is Map ? dettagli['codice'] as String? : null,
+      );
+    }
+  }
+
   /// Account della partita (Gestore e Giocatori) che hanno ricevuto una
   /// notifica di tipo partita_confermata.
   Future<Set<String>> accountConNotificaConferma() async {
@@ -386,6 +459,13 @@ class ScenarioRicezionePagamento {
   /// (FK ON DELETE SET NULL). Un errore non fa fallire il test: gli id sono
   /// unici, quindi i dati rimasti non rompono la ripetibilita'.
   Future<void> pulisci() async {
+    // I pagamenti creati dai test di KCK-337 (transazioni legate alle quote)
+    // altrimenti resterebbero con quota_id NULL dopo la cascata.
+    try {
+      await _client.from('transazione').delete().inFilter('quota_id', quoteId);
+    } on Object catch (errore) {
+      debugPrint('AVVISO pulizia KCK-337: transazioni non eliminate: $errore');
+    }
     for (final String id in _utentiCreati) {
       try {
         await _client.auth.admin.deleteUser(id);

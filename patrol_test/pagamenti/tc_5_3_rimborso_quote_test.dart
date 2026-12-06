@@ -2,12 +2,14 @@
 // TC_5.3_1 e TC_5.3_2 della TCS §1.5.3. Ogni caso crea una fixture locale
 // indipendente tramite dati_prova_rimborso_quote.dart e la rimuove al termine.
 //
-// TC_5.3_3 (ERM1) e TC_5.3_4 (ERM2) restano «non eseguiti» e non hanno un
-// patrolTest: una fixture solo DB non contiene Checkout Session o PaymentIntent
-// Stripe reali. KCK-361 usa il fetch di rete reale della Edge Function per
-// leggere la sessione e chiedere il rimborso; senza pagamenti Stripe di test
-// reali non è possibile riprodurre in modo controllato né il rifiuto né il
-// rimborso confermato, come concordato con i PM sullo schema di KCK-338.
+// TC_5.3_3 (ERM1) sta in tc_5_3_3_rimborso_rifiutato_test.dart: il rifiuto del
+// fornitore si ottiene con una Checkout Session Stripe inesistente.
+// TC_5.3_4 (ERM2) resta «non eseguito» e non ha un patrolTest: una fixture solo
+// DB non contiene Checkout Session o PaymentIntent Stripe reali. KCK-361 usa il
+// fetch di rete reale della Edge Function per leggere la sessione e chiedere il
+// rimborso; senza un pagamento Stripe di test davvero eseguito non è possibile
+// riprodurre il rimborso confermato, come concordato con i PM sullo schema di
+// KCK-338.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kickly/app.dart';
@@ -17,8 +19,9 @@ import 'package:patrol/patrol.dart';
 
 import 'dati_prova_rimborso_quote.dart';
 
-/// Registra i due test eseguibili di RF_PAG_3 e mantiene espliciti i casi
-/// ERM1/ERM2 non eseguibili con le sole fixture del Supabase locale.
+/// Registra i due test eseguibili con le sole fixture del Supabase locale
+/// (TC_5.3_1 e TC_5.3_2): ERM1 sta in tc_5_3_3_rimborso_rifiutato_test.dart,
+/// ERM2 resta non eseguito.
 void main() {
   // TC_5.3_1: oltre il limite di annullamento il comando non è disponibile;
   // partita e prenotazione restano confermate e non parte alcun rimborso.
