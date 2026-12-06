@@ -316,20 +316,43 @@ Future<void> _accediEApriRiepilogo(
 
   // Dati del riepilogo secondo la TCS: quota da € 6,00 e 3 quote mancanti.
   expect($('€ 6,00'), findsWidgets);
-  final Finder rigaMancanti = find
+  // Il numero delle quote mancanti arriva da una lettura sul backend dopo che
+  // il riepilogo e' gia' a schermo (nel frattempo l'app mostra «—»): si attende
+  // che compaia invece di leggerlo subito.
+  final bool numeroCaricato = await _attendi(
+    $,
+    () => _valoreQuoteMancanti() == '$_quoteMancantiPrima',
+  );
+  expect(
+    numeroCaricato,
+    isTrue,
+    reason:
+        'Pre-condizione: nel riepilogo le quote mancanti devono essere 3 '
+        '(mostra: ${_valoreQuoteMancanti() ?? 'riga non trovata'}; '
+        'testi a schermo: ${_testiVisibili()}).',
+  );
+}
+
+/// Testo mostrato accanto a «Quote ancora mancanti» nel riepilogo, oppure
+/// `null` se la riga non e' a schermo.
+String? _valoreQuoteMancanti() {
+  final Iterable<Element> etichette = find
+      .text('Quote ancora mancanti')
+      .evaluate();
+  if (etichette.isEmpty) return null;
+  final Finder riga = find
       .ancestor(
         of: find.text('Quote ancora mancanti'),
         matching: find.byType(Row),
       )
       .first;
-  expect(
-    find.descendant(
-      of: rigaMancanti,
-      matching: find.text('$_quoteMancantiPrima'),
-    ),
-    findsOneWidget,
-    reason: 'Pre-condizione: nel riepilogo le quote mancanti devono essere 3.',
-  );
+  final List<String> testi = find
+      .descendant(of: riga, matching: find.byType(Text))
+      .evaluate()
+      .map((Element e) => (e.widget as Text).data ?? '')
+      .where((String t) => t != 'Quote ancora mancanti')
+      .toList();
+  return testi.isEmpty ? null : testi.join(' ');
 }
 
 /// Attende che la funzione abbia creato la Checkout Session della quota e ne
