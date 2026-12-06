@@ -341,6 +341,16 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
           ? await control.confermaPresenza(partitaId)
           : await control.ritiraPresenza(partitaId);
       if (!mounted) return;
+      // Presenza gia' confermata (TC_3.2_1): il Control restituisce l'esito
+      // senza duplicare l'iscrizione; la Boundary mostra solo l'avviso.
+      if (esito.esito == 'gia_confermata') {
+        setState(() {
+          _postiDisponibiliDaRsvp = esito.postiRimasti;
+          _statoPartitaDaRsvp = esito.statoPartita;
+          _erroreRsvp = 'Hai già confermato la tua presenza a questa partita.';
+        });
+        return;
+      }
       setState(() {
         _postiDisponibiliDaRsvp = esito.postiRimasti;
         _statoPartitaDaRsvp = esito.statoPartita;
