@@ -178,21 +178,19 @@ class ScenarioCreazionePartita {
     }
 
     if (conLega) {
-      _idLega =
-          (await _client
-                  .from('lega')
-                  .insert({
-                    'nome': nomeLega,
-                    'tipologia_match': '5v5',
-                    'privacy': 'privata',
-                  })
-                  .select('id')
-                  .single())['id']
-              as String;
-      await _client.from('membro_lega').insert({
-        'lega_id': _idLega,
-        'giocatore_id': _idGiocatore,
-      });
+      final dynamic rispostaLega = await _client.rpc(
+        'crea_lega',
+        params: {
+          'p_nome': nomeLega,
+          'p_tipologia_match': '5v5',
+          'p_privacy': 'privata',
+          'p_admin_giocatore_id': _idGiocatore,
+        },
+      );
+      final Map<String, dynamic> lega = rispostaLega is List
+          ? rispostaLega.first as Map<String, dynamic>
+          : rispostaLega as Map<String, dynamic>;
+      _idLega = lega['id'] as String;
     }
   }
 

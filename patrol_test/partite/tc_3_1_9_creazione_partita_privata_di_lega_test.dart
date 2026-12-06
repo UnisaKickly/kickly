@@ -36,7 +36,7 @@ void main() {
     expect(find.textContaining('solo membri della lega'), findsOneWidget);
     expect(find.text('€ 6,00'), findsWidgets);
     await $('Pubblica la partita').tap();
-    await $(const Key('dettaglio_partita_conferma')).waitUntilVisible();
+    await $(const Key('dettaglio_partita_conferma')).scrollTo();
 
     // Oracolo TCS: messaggio di conferma, partita Aperta e privata della
     // lega (quindi fuori dalla bacheca pubblica), utente Organizzatore e slot
