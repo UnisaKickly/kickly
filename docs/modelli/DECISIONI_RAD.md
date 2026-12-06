@@ -148,7 +148,7 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
 * **Problema:** UC_LEG_1 e RF_LEG_1..4 non dicono cosa succede in quattro casi limite.
 * **Decisione:**
   * Rinominare la lega con un nome gia' in uso: come UC_LEG_1 E1 (errore, campo evidenziato, si resta su FormLega, nessuna modifica).
-  * Codice o link usato da chi e' gia' membro: messaggio "Sei gia' membro di questa lega", nessuna nuova adesione.
+  * Codice o link usato da chi e' gia' membro: messaggio "Sei gia' membro della lega \"<nome>\"", con il nome esplicito della lega, nessuna nuova adesione.
   * L'unico amministratore non puo' rimuovere se stesso: il class diagram prevede almeno un amministratore per lega (1..*); la richiesta e' rifiutata con "Nomina un altro amministratore prima di uscire". La cancellazione dell'account resta regolata da D12.
   * Un non membro che apre una lega non vede la DashboardLega: per una lega pubblica vede il comando per unirsi (UC_LEG_1 A1), per una privata il messaggio "Lega privata: serve un invito".
   * Storico degli incontri della DashboardLega (RF_LEG_4): solo le partite Conclusa, dalla piu' recente; le Annullata non si sono giocate e non compaiono ne' nello storico ne' tra le prossime partite (Aperta, Completa, Confermata, in ordine di data). Decisione dei PM su KCK-340.

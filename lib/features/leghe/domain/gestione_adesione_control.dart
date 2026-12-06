@@ -52,9 +52,13 @@ class LinkInvitoNonValidoException extends AppException {
 /// Evita una nuova adesione mantenendo invariato l'elenco dei membri.
 class GiocatoreGiaMembroException extends AppException {
   /// Crea l'errore leggibile mostrato per una doppia adesione.
-  GiocatoreGiaMembroException()
+  ///
+  /// Quando il Control conosce la lega, il messaggio la nomina esplicitamente.
+  GiocatoreGiaMembroException({String? nomeLega})
     : super(
-        message: 'Sei gia\' membro di questa lega',
+        message: nomeLega == null
+            ? "Sei gia' membro di questa lega"
+            : "Sei gia' membro della lega \"$nomeLega\"",
         code: 'giocatore_gia_membro',
       );
 }
@@ -115,7 +119,22 @@ class GestioneAdesioneControl {
       throw CodiceInvitoFormatoNonValidoException();
     }
 
-    return _legaRepository.uniscitiConCodice(codiceNormalizzato, idGiocatore);
+    try {
+      return await _legaRepository.uniscitiConCodice(
+        codiceNormalizzato,
+        idGiocatore,
+      );
+    } on GiocatoreGiaMembroException {
+      // Dopo il rifiuto, il giocatore è già membro e può leggere la lega anche
+      // se privata; il lookup arricchisce il messaggio senza esporla prima.
+      final Lega? lega = await _legaRepository.findByCodiceInvito(
+        codiceNormalizzato,
+      );
+      if (lega == null) {
+        rethrow;
+      }
+      throw GiocatoreGiaMembroException(nomeLega: lega.nome);
+    }
   }
 
   /// Unisce il Giocatore a una lega aperta dal link d'invito canonico.
