@@ -62,6 +62,8 @@ class _DashboardLegaState extends ConsumerState<DashboardLega> {
   bool _caricamento = true;
   bool _creazioneInCorso = false;
   String? _erroreCreazione;
+  bool _rigenerazioneInvitoInCorso = false;
+  String? _erroreRigenerazioneInvito;
 
   @override
   /// Carica i dati autorevoli della Lega all'apertura della schermata.
@@ -216,8 +218,10 @@ class _DashboardLegaState extends ConsumerState<DashboardLega> {
         children: [
           _intestazione(dati),
           const SizedBox(height: 16),
-          _cardInvito(dati.lega),
-          const SizedBox(height: 12),
+          if (dati.amministratore) ...[
+            _cardInvito(dati.lega),
+            const SizedBox(height: 12),
+          ],
           _cardMembri(dati.membri),
           const SizedBox(height: 12),
           _cardProssimaPartita(dati.prossimePartite),
@@ -298,10 +302,77 @@ class _DashboardLegaState extends ConsumerState<DashboardLega> {
                 ),
               ],
             ),
+            if (_erroreRigenerazioneInvito != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _erroreRigenerazioneInvito!,
+                style: const TextStyle(color: ColoriKickly.errore),
+              ),
+            ],
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: _rigenerazioneInvitoInCorso
+                    ? null
+                    : _rigeneraCodiceInvito,
+                child: _rigenerazioneInvitoInCorso
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      )
+                    : const Text('Rigenera codice'),
+              ),
+            ),
           ],
         ),
       ),
     );
+  }
+
+  /// Chiede al Control un nuovo invito e aggiorna la card con i dati salvati.
+  Future<void> _rigeneraCodiceInvito() async {
+    final _DatiDashboardLega? dati = _dati;
+    if (dati == null || _rigenerazioneInvitoInCorso) return;
+
+    setState(() {
+      _rigenerazioneInvitoInCorso = true;
+      _erroreRigenerazioneInvito = null;
+    });
+
+    try {
+      final String? idGiocatore = ref.read(idGiocatoreAutenticatoProvider)();
+      if (idGiocatore == null) {
+        throw AppException(
+          message: 'Sessione scaduta: accedi di nuovo',
+          code: 'sessione_assente',
+        );
+      }
+      final Lega legaAggiornata = await ref
+          .read(gestioneLegaControlProvider)
+          .rigeneraCodiceInvito(widget.idLega, idGiocatore);
+      if (!mounted) return;
+      setState(() {
+        _dati = (
+          lega: legaAggiornata,
+          membri: dati.membri,
+          amministratore: dati.amministratore,
+          prossimePartite: dati.prossimePartite,
+          storico: dati.storico,
+        );
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Codice invito rigenerato')));
+    } on AppException catch (errore) {
+      if (!mounted) return;
+      setState(() => _erroreRigenerazioneInvito = errore.message);
+    } finally {
+      if (mounted) {
+        setState(() => _rigenerazioneInvitoInCorso = false);
+      }
+    }
   }
 
   /// Restituisce la dicitura della scadenza usando la data fornita dalla Lega.

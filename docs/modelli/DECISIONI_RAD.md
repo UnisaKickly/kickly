@@ -109,7 +109,7 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
 ## D13 – Operazioni non permesse e comandi riservati
 
 * **Problema:** Il RAD prevede operazioni riservate (all'amministratore della lega, ai partecipanti di una partita, agli iscritti di una partita pubblica) e entry condition che le limitano, ma non dice cosa vede chi non ha il permesso.
-* **Decisione:** Regola unica per tutti i casi d'uso: il comando non e' visibile a chi non puo' usarlo (come gia' dice la tabella degli oggetti per DashboardLega: "i comandi riservati agli amministratori"); se la richiesta arriva comunque (es. chiamata diretta), il Control la rifiuta con un messaggio di errore e non modifica nulla. Vale per: voto su partita non Conclusa o da non partecipante (UC_MVP_1), condivisione di partita non pubblica o da non iscritto (UC_SS_1), modifica della lega, generazione dell'invito e gestione membri da parte di un non amministratore (RF_LEG_1..3). Il controllo lato server resta nelle policy RLS.
+* **Decisione:** Regola unica per tutti i casi d'uso: il comando non e' visibile a chi non puo' usarlo (come gia' dice la tabella degli oggetti per DashboardLega: "i comandi riservati agli amministratori"); se la richiesta arriva comunque (es. chiamata diretta), il Control la rifiuta con un messaggio di errore e non modifica nulla. Vale per: voto su partita non Conclusa o da non partecipante (UC_MVP_1), condivisione di partita non pubblica o da non iscritto (UC_SS_1), modifica della lega, generazione dell'invito e gestione membri da parte di un non amministratore (RF_LEG_1..3). La card Codice invito (codice, scadenza, comandi) e' visibile solo all'amministratore. Il controllo lato server resta nelle policy RLS.
 * **Ticket coinvolti:** KCK-259, KCK-200, KCK-251, KCK-255, KCK-242, KCK-249, KCK-256, KCK-199, KCK-222, KCK-228; test frame TF_MVP_03, TF_MVP_04, TF_SS_05, TF_SS_06 (KCK-247), TF_LEG_07, TF_LEG_11, TF_LEG_23 (KCK-232)
 
 ---
@@ -303,3 +303,10 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
   * Toccare una lega pubblica fa entrare subito il Giocatore, senza codice d'invito e senza schermata di conferma (A1, e RNF_U_2: al massimo 3 interazioni), e apre la `DashboardLega`. Chi e' gia' membro non viene iscritto di nuovo (D17): gli si apre solo la dashboard.
   * `GestioneAdesioneControl.cercaLeghePubbliche({testo})` legge le leghe con `LegaRepository.findPubbliche()` e le filtra e ordina nel Control; l'ingresso usa il metodo gia' esistente `accediDirettamente`. Nessun metodo nuovo nel repository e nessuna migration: le policy RLS `lega_select_pubblica_o_membro` e `membro_lega_insert_se_stesso_pubblica` lo consentono gia'.
 * **Ticket coinvolti:** KCK-372 (bug TC_2.1_6); KCK-331 (test di sistema RF_LEG_1)
+
+---
+
+## D32 – Rigenerazione del codice d'invito nella DashboardLega
+
+* **Problema:** Il mock-up UI_LEG_3 mostra nella card Codice invito «Condividi link» e «Copia codice», ma non un comando per sostituire un invito gia' condiviso.
+* **Decisione dei PM (KCK-377):** Nella card Codice invito della `DashboardLega` e' presente anche il pulsante «Rigenera codice» sotto «Condividi link» e «Copia codice»: e' uno scarto dichiarato dal mock-up UI_LEG_3. La rigenerazione usa `GestioneLegaControl.rigeneraCodiceInvito(idLega, idGiocatore)`, con controllo dei permessi riservato all'amministratore; genera secondo D29 (8 caratteri con `Random.secure()`, con retry su collisione) e salva tramite `LegaRepository.updateLega`. Il nuovo codice sostituisce immediatamente il precedente, invalidando il codice precedente e i link gia' inviati; il loro uso restituisce l'errore E2 di UC_LEG_1, «Codice d'invito errato o scaduto». La scadenza riparte da sette giorni dalla rigenerazione, come in D29.

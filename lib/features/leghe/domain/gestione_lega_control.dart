@@ -446,6 +446,41 @@ class GestioneLegaControl {
     );
   }
 
+  /// Sostituisce il codice d'invito della lega con uno nuovo valido per sette
+  /// giorni; solo un amministratore puo' richiedere la rigenerazione (D32).
+  Future<Lega> rigeneraCodiceInvito(String idLega, String idGiocatore) async {
+    if (!await _legaRepository.isAmministratore(idLega, idGiocatore)) {
+      throw CondivisioneInvitoNonPermessaException();
+    }
+
+    final Lega? lega = await _legaRepository.findById(idLega);
+    if (lega == null) {
+      throw LegaNonTrovataException();
+    }
+
+    for (var tentativo = 1; tentativo <= _tentativiCodice; tentativo++) {
+      final String nuovoCodice = await _generaCodiceInvito();
+      final Lega legaAggiornata = Lega(
+        id: lega.id,
+        nome: lega.nome,
+        tipologiaMatch: lega.tipologiaMatch,
+        privacy: lega.privacy,
+        codiceInvito: nuovoCodice,
+        scadenzaCodiceInvito: _orologio().add(durataCodiceInvito),
+      );
+      try {
+        return await _legaRepository.updateLega(legaAggiornata);
+      } on AppException catch (error) {
+        if (error.code != _codiceDuplicato || tentativo >= _tentativiCodice) {
+          rethrow;
+        }
+      }
+    }
+    throw AppException.unexpected(
+      originalError: StateError('Nessun codice d\'invito libero trovato.'),
+    );
+  }
+
   /// Genera il link d'invito valido per una lega amministrata dal Giocatore.
   ///
   /// Riutilizza [generaCodiceInvito] per preservare autorizzazione, scadenza
