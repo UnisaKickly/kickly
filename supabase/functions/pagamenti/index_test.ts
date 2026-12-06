@@ -236,6 +236,28 @@ function creaAmbiente(opzioni: {
       ambiente.gestori.set(id, idAccount);
       return Promise.resolve();
     },
+    // Webhook Stripe (KCK-317): nessun test Deno dedicato, il Test Plan non ha
+    // TC propri per il webhook; qui basta che l'oggetto rispetti Dipendenze.
+    leggiEventoWebhook: () => Promise.resolve(false),
+    leggiTransazionePerRiferimento: () => Promise.resolve(null),
+    leggiQuotaWebhook: () => Promise.resolve(null),
+    aggiornaTransazioneWebhook: () => Promise.resolve(false),
+    aggiornaQuotaWebhook: () => Promise.resolve(false),
+    registraEventoWebhook: () => Promise.resolve("registrato" as const),
+    // disponi_accredito (RF_PAG_2): i test di questa azione sono i TC_5.2 di
+    // sistema e di unita' del Test Plan, non test Deno; qui basta che
+    // l'oggetto rispetti l'interfaccia Dipendenze.
+    leggiPrenotazioneAccredito: () => Promise.resolve(null),
+    utentePartecipanteConfermato: () => Promise.resolve(false),
+    tutteLeQuoteVersate: () => Promise.resolve(false),
+    leggiAccreditiPrenotazione: () => Promise.resolve([]),
+    creaTransazioneAccredito: () => Promise.resolve("creata" as const),
+    // rimborsa_quote (RF_PAG_3, KCK-323): i test sono i TC_5.3 del Test Plan,
+    // non test Deno; qui basta che l'oggetto rispetti l'interfaccia Dipendenze.
+    leggiPartitaRimborso: () => Promise.resolve(null),
+    leggiQuoteVersatePartita: () => Promise.resolve([]),
+    creaTransazioneRimborso: () => Promise.resolve("creata" as const),
+    aggiornaQuotaRimborsata: () => Promise.resolve(),
   };
   return ambiente;
 }

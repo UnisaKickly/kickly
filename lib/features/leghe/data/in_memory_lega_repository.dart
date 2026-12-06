@@ -1,17 +1,34 @@
 import 'package:kickly/core/errors/app_exception.dart';
 
+import '../domain/gestione_adesione_control.dart';
 import '../domain/lega.dart';
 import '../domain/lega_repository.dart';
 
 /// Implementazione in memoria di LegaRepository per test e sviluppo locale.
 class InMemoryLegaRepository implements LegaRepository {
-  /// Crea un repository vuoto con ID deterministici.
-  InMemoryLegaRepository();
+  /// Crea un repository vuoto con ID deterministici e orologio configurabile.
+  ///
+  /// [orologio] permette di verificare la scadenza degli inviti nei test; se
+  /// omesso usa l'orologio di sistema.
+  ///
+  /// L'anagrafica associa all'id di un Giocatore nome e cognome, che
+  /// [findMembriConRuolo] restituisce come la funzione SQL `membri_lega`; un
+  /// Giocatore assente ha nome e cognome vuoti.
+  InMemoryLegaRepository({
+    DateTime Function()? orologio,
+    this._anagrafica = const {},
+  }) : _orologio = orologio ?? DateTime.now;
+
+  final Map<String, ({String nome, String cognome})> _anagrafica;
 
   final Map<String, Lega> _leghe = {};
   final Map<String, Set<String>> _membri = {};
   final Map<String, Set<String>> _amministratori = {};
+  final DateTime Function() _orologio;
   int _nextId = 1;
+
+  /// Caratteri ammessi dal formato D29, senza lettere o cifre ambigue.
+  static const _caratteriCodiceInvito = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
   /// Genera un UUID fittizio stabile senza dipendenze esterne.
   String _generateId() {
@@ -88,6 +105,41 @@ class InMemoryLegaRepository implements LegaRepository {
     return null;
   }
 
+  /// Valida il codice e aggiunge il Giocatore alla lega in memoria.
+  ///
+  /// Mantiene la stessa normalizzazione, scadenza e protezione dai duplicati
+  /// della RPC, usando [giocatoreId] come identità locale del chiamante.
+  @override
+  Future<Lega> uniscitiConCodice(
+    String codiceInvito,
+    String giocatoreId,
+  ) async {
+    final codice = codiceInvito.trim().toUpperCase();
+    if (codice.length != 8 ||
+        codice.runes.any(
+          (int carattere) =>
+              !_caratteriCodiceInvito.contains(String.fromCharCode(carattere)),
+        )) {
+      throw CodiceInvitoNonValidoException();
+    }
+
+    final Lega? lega = await findByCodiceInvito(codice);
+    if (lega == null) {
+      throw CodiceInvitoNonValidoException();
+    }
+    final DateTime? scadenza = lega.scadenzaCodiceInvito;
+    if (scadenza == null || !_orologio().isBefore(scadenza)) {
+      throw CodiceInvitoScadutoException();
+    }
+
+    final membri = _membri[lega.id]!;
+    if (membri.contains(giocatoreId)) {
+      throw GiocatoreGiaMembroException();
+    }
+    membri.add(giocatoreId);
+    return lega;
+  }
+
   @override
   Future<bool> existsByNome(String nome) async {
     final normalized = _normalizeName(nome);
@@ -104,6 +156,28 @@ class InMemoryLegaRepository implements LegaRepository {
   @override
   Future<List<String>> findMembri(String legaId) async {
     return List<String>.of(_membri[legaId] ?? const <String>{});
+  }
+
+  /// Come la funzione SQL `membri_lega`: senza il JWT non si sa chi chiama,
+  /// quindi qui la lista e' sempre restituita; il filtro sui membri lo
+  /// verificano il Control e i test pgTAP.
+  @override
+  Future<List<MembroLega>> findMembriConRuolo(String legaId) async {
+    final List<MembroLega> membri = [
+      for (final String id in _membri[legaId] ?? const <String>{})
+        (
+          idGiocatore: id,
+          nome: _anagrafica[id]?.nome ?? '',
+          cognome: _anagrafica[id]?.cognome ?? '',
+          amministratore: _amministratori[legaId]?.contains(id) ?? false,
+        ),
+    ];
+    // Stesso ordine della funzione SQL: cognome, poi nome.
+    membri.sort((MembroLega a, MembroLega b) {
+      final int perCognome = a.cognome.compareTo(b.cognome);
+      return perCognome != 0 ? perCognome : a.nome.compareTo(b.nome);
+    });
+    return membri;
   }
 
   @override

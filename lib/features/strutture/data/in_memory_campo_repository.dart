@@ -43,6 +43,13 @@ class InMemoryCampoRepository implements CampoRepository {
   }
 
   @override
+  /// Restituisce tutti i campi ordinati per nome, come fa Supabase.
+  Future<List<Campo>> findAll() async {
+    return _campi.values.toList()
+      ..sort((Campo a, Campo b) => a.nome.compareTo(b.nome));
+  }
+
+  @override
   /// Crea un Campo assegnando un UUID fittizio quando manca l'identificativo.
   Future<Campo> createCampo(Campo campo) async {
     final id = campo.id.isEmpty ? _generateId() : campo.id;

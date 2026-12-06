@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_exception.dart';
 import '../../../core/persistence/supabase_client_provider.dart';
+import '../domain/gestione_adesione_control.dart';
 import '../domain/lega.dart';
 import '../domain/lega_repository.dart';
 
@@ -132,6 +133,49 @@ class SupabaseLegaRepository implements LegaRepository {
     });
   }
 
+  /// Aderisce alla lega tramite la RPC, che usa l'identità autenticata lato DB.
+  ///
+  /// Traduce gli errori specifici dell'invito nelle eccezioni di dominio,
+  /// mantenendo la traduzione condivisa per gli altri errori PostgREST.
+  @override
+  Future<Lega> uniscitiConCodice(String codiceInvito, String giocatoreId) {
+    return _execute(() async {
+      try {
+        final response = await _client.rpc(
+          'unisciti_lega_con_codice',
+          params: {'p_codice_invito': codiceInvito},
+        );
+        if (response is Map<String, dynamic>) {
+          return Lega.fromJson(response);
+        }
+        if (response is List &&
+            response.isNotEmpty &&
+            response.first is Map<String, dynamic>) {
+          return Lega.fromJson(response.first as Map<String, dynamic>);
+        }
+        throw const FormatException(
+          'Risposta RPC unisciti_lega_con_codice non valida',
+        );
+      } on PostgrestException catch (error, stackTrace) {
+        switch (error.code) {
+          case 'KCK01':
+            throw CodiceInvitoNonValidoException();
+          case 'KCK02':
+            throw CodiceInvitoScadutoException();
+          case 'KCK03':
+            throw GiocatoreGiaMembroException();
+          case '28000':
+            throw AppException.permission(
+              originalError: error,
+              stackTrace: stackTrace,
+            );
+          default:
+            throw translateSupabaseError(error, stackTrace: stackTrace);
+        }
+      }
+    });
+  }
+
   @override
   Future<bool> existsByNome(String nome) {
     return _execute(() async {
@@ -173,6 +217,30 @@ class SupabaseLegaRepository implements LegaRepository {
           .select('giocatore_id')
           .eq('lega_id', legaId);
       return rows.map<String>((row) => row['giocatore_id'] as String).toList();
+    });
+  }
+
+  /// Chiama la funzione SQL `membri_lega` (KCK-276).
+  ///
+  /// La funzione e' SECURITY DEFINER per leggere nome e cognome degli altri
+  /// membri oltre la policy `account_select_own`, e restituisce righe solo a
+  /// chi e' membro della lega.
+  @override
+  Future<List<MembroLega>> findMembriConRuolo(String legaId) {
+    return _execute(() async {
+      final rows = await _client.rpc(
+        'membri_lega',
+        params: {'p_lega_id': legaId},
+      );
+      return (rows as List<dynamic>).map<MembroLega>((dynamic riga) {
+        final Map<String, dynamic> row = Map<String, dynamic>.from(riga as Map);
+        return (
+          idGiocatore: row['giocatore_id'] as String,
+          nome: row['nome'] as String,
+          cognome: row['cognome'] as String,
+          amministratore: row['amministratore'] as bool,
+        );
+      }).toList();
     });
   }
 

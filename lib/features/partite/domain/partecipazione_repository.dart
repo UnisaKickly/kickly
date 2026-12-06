@@ -1,9 +1,13 @@
 import 'partecipazione.dart';
 
-/// Contratto di sola lettura per le partecipazioni alle partite.
+/// Esito RSVP restituito dal server con la disponibilità e lo stato correnti.
+typedef EsitoRsvp = ({String esito, int? postiRimasti, String? statoPartita});
+
+/// Contratto per le partecipazioni alle partite.
 ///
-/// Il repository osserva le conferme, ma non registra RSVP: conferma e ritiro
-/// presenza sono operazioni server-side riservate alla Edge Function (DG3).
+/// Il client non scrive mai la tabella `partecipazione`: conferma e ritiro
+/// presenza sono decisi dalla Edge Function `rsvp` (DG3), che il repository
+/// si limita a invocare con [registraRisposta] (KCK-248, strada A scelta dai PM).
 abstract interface class PartecipazioneRepository {
   /// Cerca una partecipazione tramite la sua chiave.
   Future<Partecipazione?> findById(String id);
@@ -25,4 +29,14 @@ abstract interface class PartecipazioneRepository {
   /// Ogni emissione contiene lo stato corrente letto dalla tabella
   /// `partecipazione`; il canale non espone operazioni di scrittura RSVP.
   Stream<List<Partecipazione>> osservaPartecipazioni(String partitaId);
+
+  /// Invia la risposta RSVP del Giocatore autenticato alla Edge Function `rsvp`.
+  ///
+  /// [risposta] e' `conferma` o `ritiro`. Il server serializza le richieste
+  /// sulla partita (DG3) e restituisce il proprio esito: `confermata`,
+  /// `ritirata`, `gia_confermata`, `partita_al_completo`,
+  /// `partita_non_aperta` o `partita_non_trovata`, insieme a posti rimasti e
+  /// stato corrente quando disponibili. Gli altri errori (rete, autenticazione)
+  /// arrivano come AppException.
+  Future<EsitoRsvp> registraRisposta(String partitaId, String risposta);
 }

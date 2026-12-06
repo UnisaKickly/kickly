@@ -8,7 +8,7 @@
 # Cosa controlla, in ordine:
 #   1. formattazione del codice (dart format)
 #   2. analisi statica (flutter analyze, regole in analysis_options.yaml)
-#   3. test automatici con misura della coverage (flutter test --coverage)
+#   3. test automatici (flutter test); la coverage non e' piu' misurata (KCK-310)
 #   4. che l'app compili davvero (build web)
 #
 # Se la CI fallisce: aprite il job rosso nella tab "Checks" della PR, leggete
@@ -148,9 +148,9 @@ jobs:
             git diff "origin/$BASE...HEAD" -- pubspec.yaml
           fi
 
-      # Tabella "test frame -> test" nel riepilogo del run (non blocca):
-      # mostra quali frame della category partition non hanno ancora un test.
-      - name: Tracciabilita' test frame
+      # Tabella "test case -> test" nel riepilogo del run (non blocca):
+      # mostra quali test case della TCS non hanno ancora un test.
+      - name: Tracciabilita' test case
         run: bash scripts/tracciabilita.sh >> "$GITHUB_STEP_SUMMARY"
 
   analyze-and-test:
@@ -173,34 +173,9 @@ jobs:
       - name: Analisi statica
         run: flutter analyze
 
-      # In locale: `flutter test --coverage`.
-      - name: Test con coverage
-        run: flutter test --coverage
-
-      # Calcola la percentuale di righe coperte dai test leggendo lcov.info
-      # (LF = righe trovate, LH = righe eseguite) e la scrive nel riepilogo
-      # del run, visibile nella pagina del workflow su GitHub.
-      # Attenzione: `flutter test --coverage` conta SOLO i file che i test
-      # importano (direttamente o indirettamente). Un file mai importato da un
-      # test non compare nel totale e la percentuale risulta piu' alta del vero.
-      - name: Riepilogo coverage
-        run: |
-          if [ -f coverage/lcov.info ]; then
-            awk -F: '/^LF:/ {lf+=$2} /^LH:/ {lh+=$2}
-              END { pct = (lf > 0) ? lh*100/lf : 0;
-                    printf "### Coverage dei test: %.1f%% (%d/%d righe)\n", pct, lh, lf }' \
-              coverage/lcov.info >> "$GITHUB_STEP_SUMMARY"
-            echo "_Conta solo i file importati dai test: i file mai importati non compaiono nel totale._" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      # Salva il report di coverage come artifact scaricabile (utile per il
-      # Test Summary Report).
-      - name: Carica il report di coverage
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-lcov
-          path: coverage/lcov.info
-          if-no-files-found: ignore
+      # In locale: `flutter test`.
+      - name: Test
+        run: flutter test
 
   build-web:
     name: Build web

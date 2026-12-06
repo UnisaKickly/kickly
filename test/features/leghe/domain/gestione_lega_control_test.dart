@@ -1,374 +1,462 @@
-// Test di GestioneLegaControl (RF_LEG_1, KCK-242): un test per ogni test
-// frame di creazione (F6, TF_LEG_01-05) e di modifica (F7, TF_LEG_06-08) di
-// docs/test/cp_UC_ACC_1_UC_LEG_1.md, piu' test senza id per tipologia e
-// privacy non valide (citate dal ticket, assenti nel cp), per il codice
-// d'invito gia' usato e per la rinomina con il proprio nome.
-// Esiti attesi presi dai frame, da UC_LEG_1 e da D21, non dal codice.
-// Repository in memoria, nessun accesso al DB.
+// Test unitari di GestioneLegaControl per i test case di RF_LEG_1 e RF_LEG_2.
+// Input e oracoli derivano da C12_TCS, sez. 1.2.1 e 1.2.2.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kickly/core/errors/app_exception.dart';
-import 'package:kickly/features/leghe/data/in_memory_lega_repository.dart';
 import 'package:kickly/features/leghe/domain/gestione_lega_control.dart';
 import 'package:kickly/features/leghe/domain/lega.dart';
+import 'package:kickly/features/leghe/domain/lega_repository.dart';
+import 'package:kickly/features/partite/domain/gestione_partita_control.dart';
+import 'package:mocktail/mocktail.dart';
 
-/// Repository che rifiuta la prima creazione come se il codice d'invito
-/// fosse gia' usato da una lega che la ricerca non vede (es. lega privata
-/// altrui nascosta dalla RLS di KCK-226).
-class _RepositoryCodiceGiaUsato extends InMemoryLegaRepository {
-  /// Codici d'invito ricevuti a ogni tentativo di creazione.
-  final List<String?> codiciProvati = [];
+/// Repository mockato per isolare il Control dalla persistenza.
+class _MockLegaRepository extends Mock implements LegaRepository {}
 
-  @override
-  Future<Lega> createLega(Lega lega, String adminGiocatoreId) async {
-    codiciProvati.add(lega.codiceInvito);
-    if (codiciProvati.length == 1) {
-      throw AppException.database(
-        message: 'Esiste già un elemento con questi dati.',
-        code: '23505',
-      );
-    }
-    return super.createLega(lega, adminGiocatoreId);
-  }
-}
+/// Control partita mockato, dipendenza non coinvolta nei casi di questo file.
+class _MockGestionePartitaControl extends Mock
+    implements GestionePartitaControl {}
 
+/// Verifica creazione, modifica e condivisione degli inviti di una lega.
 void main() {
-  // Dati fittizi: Giocatore autenticato nella sezione "Leghe".
-  const idGiocatore = '00000000-0000-4000-8000-000000000201';
-  final adesso = DateTime.utc(2026, 11, 23, 10);
+  const idLega = 'lega-test';
+  const idGiocatore = 'giocatore-test';
 
-  late InMemoryLegaRepository repository;
+  late _MockLegaRepository mockLegaRepository;
+  late _MockGestionePartitaControl mockGestionePartitaControl;
   late GestioneLegaControl control;
 
-  setUp(() {
-    repository = InMemoryLegaRepository();
-    control = GestioneLegaControl(
-      legaRepository: repository,
-      orologio: () => adesso,
+  // Registra il valore fittizio necessario a mocktail per gli argomenti Lega.
+  setUpAll(() {
+    registerFallbackValue(
+      const Lega(
+        id: 'fallback-lega',
+        nome: 'Lega fittizia',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+      ),
     );
   });
 
-  /// Verifica che [idGiocatore] sia membro e unico amministratore della lega.
-  ///
-  /// LegaRepository non espone gli amministratori: l'unico amministratore non
-  /// puo' essere rimosso (D17), quindi il rifiuto della rimozione prova che
-  /// il creatore e' amministratore.
-  Future<void> verificaAmministratore(Lega lega) async {
-    final leghe = await repository.findByGiocatore(idGiocatore);
-    expect(leghe.map((l) => l.id), contains(lega.id));
-    await expectLater(
-      repository.rimuoviMembro(lega.id, idGiocatore),
-      throwsA(isA<AppException>().having((e) => e.code, 'code', '23514')),
+  // Prepara dipendenze mock isolate per ogni test.
+  setUp(() {
+    mockLegaRepository = _MockLegaRepository();
+    mockGestionePartitaControl = _MockGestionePartitaControl();
+    control = GestioneLegaControl(
+      legaRepository: mockLegaRepository,
+      gestionePartitaControl: mockGestionePartitaControl,
     );
+  });
+
+  /// Restituisce la lega esistente della TCS per i casi di modifica.
+  Lega legaEsistente() => const Lega(
+    id: idLega,
+    nome: 'Amici del Calcetto',
+    tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+    privacy: PrivacyLega.privata,
+  );
+
+  /// Prepara una lega esistente e la risposta di autorizzazione richiesta.
+  void preparaModifica({required bool amministratore}) {
+    when(() => mockLegaRepository.findById(idLega))
+        .thenAnswer((_) async => legaEsistente());
+    when(() => mockLegaRepository.isAmministratore(idLega, idGiocatore))
+        .thenAnswer((_) async => amministratore);
   }
 
-  group('F6 Creazione lega (UC_LEG_1 passi 1-4)', () {
-    // Preparazione: Giocatore autenticato nella sezione "Leghe", nessuna lega.
-    // Esito atteso: la lega e' registrata, l'utente ne diventa Amministratore,
-    // viene generato un codice d'invito univoco (la GUI mostra la dashboard).
-    test('tf_leg_01_nomeLibero5vs5Privata_creaLegaConAdminECodice', () async {
-      final lega = await control.creaLega(
-        nome: 'Champions Giovedi',
+  // TC_2.1_1: il nome vuoto non rientra nei limiti ammessi dalla TCS.
+  test('tc_2_1_1_nome_vuoto_blocca_creazione', () async {
+    await expectLater(
+      control.creaLega(
+        nome: '',
         tipologiaMatch: TipologiaMatch.cinqueVsCinque,
         privacy: PrivacyLega.privata,
         idGiocatore: idGiocatore,
-      );
+      ),
+      throwsA(
+        isA<DatiLegaNonValidiException>().having(
+          (exception) => exception.campo,
+          'campo',
+          DatiLegaNonValidiException.nome,
+        ),
+      ),
+    );
 
-      expect(lega.id, isNotEmpty);
-      expect(await repository.findById(lega.id), isNotNull);
-      expect(lega.nome, 'Champions Giovedi');
-      expect(lega.tipologiaMatch, TipologiaMatch.cinqueVsCinque);
-      expect(lega.privacy, PrivacyLega.privata);
-      expect(lega.codiceInvito, isNotNull);
-      expect(lega.codiceInvito, isNotEmpty);
-      expect(lega.scadenzaCodiceInvito, isNotNull);
-      expect(lega.scadenzaCodiceInvito!.isAfter(adesso), isTrue);
-      expect(
-        (await repository.findByCodiceInvito(lega.codiceInvito!))?.id,
-        lega.id,
-      );
-      await verificaAmministratore(lega);
-      // Una lega privata non compare nella ricerca globale.
-      expect(await repository.findPubbliche(), isEmpty);
-    });
+    verifyNever(() => mockLegaRepository.createLega(any(), any()));
+  });
 
-    // Preparazione: come TF_LEG_01, privacy Pubblica.
-    // Esito atteso: come TF_LEG_01; inoltre la lega e' visibile nella ricerca
-    // globale (A1).
-    test('tf_leg_02_nomeLibero5vs5Pubblica_legaVisibileInRicerca', () async {
-      final lega = await control.creaLega(
-        nome: 'Calcetto del Lunedi',
+  // TC_2.1_1 (oracolo): il messaggio per il nome vuoto segnala i limiti da 1 a
+  // 30 caratteri (KCK-365).
+  test('tc_2_1_1_messaggio_nome_vuoto_indica_limiti_1_30', () async {
+    await expectLater(
+      control.creaLega(
+        nome: '',
         tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<DatiLegaNonValidiException>().having(
+          (exception) => exception.message,
+          'message',
+          allOf(contains('tra 1 e 30'), contains('caratteri')),
+        ),
+      ),
+    );
+  });
+
+  // TC_2.1_2: il nome Calcetto Giovedì Sera è già registrato.
+  test('tc_2_1_2_nome_lega_gia_in_uso_blocca_creazione', () async {
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => true);
+
+    await expectLater(
+      control.creaLega(
+        nome: 'Calcetto Giovedì Sera',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(isA<NomeLegaGiaInUsoException>()),
+    );
+
+    verify(() => mockLegaRepository.existsByNome(any())).called(1);
+    verifyNever(() => mockLegaRepository.createLega(any(), any()));
+  });
+
+  // TC_2.1_2 (oracolo): il messaggio invita a scegliere un nome univoco
+  // (KCK-374).
+  test('tc_2_1_2_messaggio_nome_in_uso_invita_nome_univoco', () async {
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => true);
+
+    await expectLater(
+      control.creaLega(
+        nome: 'Calcetto Giovedì Sera',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<NomeLegaGiaInUsoException>().having(
+          (exception) => exception.message,
+          'message',
+          contains('univoc'),
+        ),
+      ),
+    );
+  });
+
+  // TC_2.1_3: nessuna tipologia di match è stata selezionata.
+  test('tc_2_1_3_tipologia_match_non_selezionata_blocca_creazione', () async {
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => false);
+
+    await expectLater(
+      control.creaLega(
+        nome: 'Amici del Calcetto',
+        tipologiaMatch: '',
         privacy: PrivacyLega.pubblica,
         idGiocatore: idGiocatore,
-      );
-
-      expect(lega.privacy, PrivacyLega.pubblica);
-      expect(lega.codiceInvito, isNotNull);
-      await verificaAmministratore(lega);
-      final pubbliche = await repository.findPubbliche();
-      expect(pubbliche.map((l) => l.id), contains(lega.id));
-    });
-
-    // Preparazione: Giocatore autenticato, tipologia 11vs11 (limite superiore).
-    // Esito atteso: lega registrata con tipologia 11vs11, l'utente ne diventa
-    // Amministratore.
-    test('tf_leg_03_tipologia11vs11_creaLega', () async {
-      final lega = await control.creaLega(
-        nome: 'Campionato a 11',
-        tipologiaMatch: TipologiaMatch.undiciVsUndici,
-        privacy: PrivacyLega.privata,
-        idGiocatore: idGiocatore,
-      );
-
-      expect(lega.tipologiaMatch, TipologiaMatch.undiciVsUndici);
-      await verificaAmministratore(lega);
-    });
-
-    // Preparazione: esiste gia' una lega con lo stesso nome (con maiuscole e
-    // spazi diversi: per D21 e' lo stesso nome).
-    // Esito atteso: messaggio di errore con il nome da correggere, si resta al
-    // passo 2 e la lega non viene creata (E1).
-    test('tf_leg_04_nomeGiaInUso_rifiuta', () async {
-      await control.creaLega(
-        nome: 'Champions Giovedi',
-        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-        privacy: PrivacyLega.privata,
-        idGiocatore: '00000000-0000-4000-8000-000000000202',
-      );
-
-      await expectLater(
-        control.creaLega(
-          nome: '  champions giovedi ',
-          tipologiaMatch: TipologiaMatch.setteVsSette,
-          privacy: PrivacyLega.pubblica,
-          idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<DatiLegaNonValidiException>().having(
+          (exception) => exception.campo,
+          'campo',
+          DatiLegaNonValidiException.tipologiaMatch,
         ),
-        throwsA(
-          isA<NomeLegaGiaInUsoException>()
-              .having((e) => e.message, 'message', isNotEmpty)
-              .having((e) => e.campo, 'campo', DatiLegaNonValidiException.nome),
-        ),
-      );
-      expect(await repository.findByGiocatore(idGiocatore), isEmpty);
-    });
+      ),
+    );
 
-    // Preparazione: modulo di creazione senza nome (solo spazi).
-    // Esito atteso: messaggio di errore con il nome evidenziato, si resta al
-    // passo 2 e la lega non viene creata (E1).
-    test('tf_leg_05_nomeVuoto_rifiuta', () async {
-      await expectLater(
-        control.creaLega(
-          nome: '   ',
-          tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-          privacy: PrivacyLega.privata,
-          idGiocatore: idGiocatore,
-        ),
-        throwsA(
-          isA<DatiLegaNonValidiException>()
-              .having((e) => e.campo, 'campo', DatiLegaNonValidiException.nome)
-              .having((e) => e.message, 'message', isNotEmpty),
-        ),
-      );
-      expect(await repository.findByGiocatore(idGiocatore), isEmpty);
-    });
-
-    // Senza id TF: il ticket cita "tipologia non valida" ma il cp non ha il
-    // frame. Esito atteso da UC_LEG_1 E1 (dati non validi): errore sul campo
-    // tipologia e lega non creata.
-    test('tipologia non valida: rifiuta con errore sul campo', () async {
-      await expectLater(
-        control.creaLega(
-          nome: 'Lega a 4',
-          tipologiaMatch: '4v4',
-          privacy: PrivacyLega.privata,
-          idGiocatore: idGiocatore,
-        ),
-        throwsA(
-          isA<DatiLegaNonValidiException>().having(
-            (e) => e.campo,
-            'campo',
-            DatiLegaNonValidiException.tipologiaMatch,
-          ),
-        ),
-      );
-      expect(await repository.findByGiocatore(idGiocatore), isEmpty);
-    });
-
-    // Senza id TF: privacy diversa da Pubblica/Privata. Esito atteso da
-    // UC_LEG_1 E1 (dati non validi): errore sul campo privacy e lega non
-    // creata.
-    test('privacy non valida: rifiuta con errore sul campo', () async {
-      await expectLater(
-        control.creaLega(
-          nome: 'Lega segreta',
-          tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-          privacy: 'nascosta',
-          idGiocatore: idGiocatore,
-        ),
-        throwsA(
-          isA<DatiLegaNonValidiException>().having(
-            (e) => e.campo,
-            'campo',
-            DatiLegaNonValidiException.privacy,
-          ),
-        ),
-      );
-      expect(await repository.findByGiocatore(idGiocatore), isEmpty);
-    });
+    verifyNever(() => mockLegaRepository.createLega(any(), any()));
   });
 
-  group('Codice d\'invito (UC_LEG_1 passo 4, D29)', () {
-    // Senza id TF (richiesta dei PM su KCK-242): il primo codice generato e'
-    // gia' usato da un'altra lega che la ricerca non vede. Esito atteso: il
-    // Control genera un altro codice e crea comunque la lega.
-    test('codice gia\' usato: ne genera un altro e crea la lega', () async {
-      final repositoryCodice = _RepositoryCodiceGiaUsato();
-      final controlCodice = GestioneLegaControl(
-        legaRepository: repositoryCodice,
-        orologio: () => adesso,
-      );
+  // TC_2.1_4: il livello di privacy non è stato selezionato.
+  test('tc_2_1_4_privacy_non_selezionata_blocca_creazione', () async {
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => false);
 
-      final lega = await controlCodice.creaLega(
-        nome: 'Lega del Martedi',
-        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-        privacy: PrivacyLega.privata,
-        idGiocatore: idGiocatore,
-      );
-
-      expect(repositoryCodice.codiciProvati, hasLength(2));
-      expect(
-        repositoryCodice.codiciProvati[1],
-        isNot(repositoryCodice.codiciProvati[0]),
-      );
-      expect(lega.codiceInvito, repositoryCodice.codiciProvati[1]);
-      expect(await repositoryCodice.findById(lega.id), isNotNull);
-    });
-
-    // Formato e durata decisi dai PM (D29): 8 caratteri tra lettere
-    // maiuscole e cifre senza 0/O e 1/I, scadenza a 7 giorni.
-    test('formato e scadenza del codice come in D29', () async {
-      final lega = await control.creaLega(
-        nome: 'Lega del Mercoledi',
-        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-        privacy: PrivacyLega.privata,
-        idGiocatore: idGiocatore,
-      );
-
-      expect(lega.codiceInvito, matches(RegExp(r'^[A-HJ-NP-Z2-9]{8}$')));
-      expect(lega.scadenzaCodiceInvito, adesso.add(const Duration(days: 7)));
-    });
-  });
-
-  group('F7 Modifica dei dettagli della lega (RF_LEG_1)', () {
-    const idMembro = '00000000-0000-4000-8000-000000000203';
-    late Lega legaEsistente;
-
-    setUp(() async {
-      legaEsistente = await control.creaLega(
-        nome: 'Champions Giovedi',
-        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-        privacy: PrivacyLega.privata,
-        idGiocatore: idGiocatore,
-      );
-      await repository.aggiungiMembro(legaEsistente.id, idMembro);
-    });
-
-    // Preparazione: amministratore che modifica nome, tipologia e privacy in
-    // FormLega. Esito atteso: i dettagli della lega sono aggiornati (la GUI
-    // mostra i nuovi dati nella dashboard).
-    test('tf_leg_06_adminDatiValidi_aggiornaLega', () async {
-      final modificata = await control.modificaDettagliLega(
-        idLega: legaEsistente.id,
-        nome: 'Champions Venerdi',
+    await expectLater(
+      control.creaLega(
+        nome: 'Amici del Calcetto',
         tipologiaMatch: TipologiaMatch.setteVsSette,
-        privacy: PrivacyLega.pubblica,
+        privacy: '',
         idGiocatore: idGiocatore,
-      );
-
-      expect(modificata.nome, 'Champions Venerdi');
-      expect(modificata.tipologiaMatch, TipologiaMatch.setteVsSette);
-      expect(modificata.privacy, PrivacyLega.pubblica);
-      final salvata = await repository.findById(legaEsistente.id);
-      expect(salvata?.nome, 'Champions Venerdi');
-      expect(salvata?.tipologiaMatch, TipologiaMatch.setteVsSette);
-      expect(salvata?.privacy, PrivacyLega.pubblica);
-      // Il codice d'invito non cambia con la modifica dei dettagli.
-      expect(salvata?.codiceInvito, legaEsistente.codiceInvito);
-    });
-
-    // Preparazione: membro ordinario della lega che invia una modifica.
-    // Esito atteso: richiesta rifiutata con un messaggio di errore e lega
-    // invariata (D13).
-    test('tf_leg_07_membroNonAdmin_rifiuta', () async {
-      await expectLater(
-        control.modificaDettagliLega(
-          idLega: legaEsistente.id,
-          nome: 'Lega del Membro',
-          tipologiaMatch: TipologiaMatch.undiciVsUndici,
-          privacy: PrivacyLega.pubblica,
-          idGiocatore: idMembro,
+      ),
+      throwsA(
+        isA<DatiLegaNonValidiException>().having(
+          (exception) => exception.campo,
+          'campo',
+          DatiLegaNonValidiException.privacy,
         ),
-        throwsA(
-          isA<OperazioneNonPermessaException>().having(
-            (e) => e.message,
-            'message',
-            isNotEmpty,
-          ),
-        ),
-      );
-      final salvata = await repository.findById(legaEsistente.id);
-      expect(salvata?.nome, 'Champions Giovedi');
-      expect(salvata?.tipologiaMatch, TipologiaMatch.cinqueVsCinque);
-      expect(salvata?.privacy, PrivacyLega.privata);
-    });
+      ),
+    );
 
-    // Preparazione: amministratore che rinomina la lega con il nome di
-    // un'altra lega (maiuscole e spazi diversi, D21). Esito atteso: come E1,
-    // errore sul nome, si resta su FormLega e la lega resta invariata (D17).
-    test('tf_leg_08_nomeDiAltraLega_rifiuta', () async {
-      await control.creaLega(
-        nome: 'Lega del Sabato',
-        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-        privacy: PrivacyLega.pubblica,
-        idGiocatore: '00000000-0000-4000-8000-000000000204',
-      );
+    verifyNever(() => mockLegaRepository.createLega(any(), any()));
+  });
 
-      await expectLater(
-        control.modificaDettagliLega(
-          idLega: legaEsistente.id,
-          nome: ' lega del sabato ',
-          tipologiaMatch: TipologiaMatch.cinqueVsCinque,
-          privacy: PrivacyLega.privata,
-          idGiocatore: idGiocatore,
-        ),
-        throwsA(
-          isA<NomeLegaGiaInUsoException>().having(
-            (e) => e.campo,
-            'campo',
-            DatiLegaNonValidiException.nome,
-          ),
-        ),
-      );
-      final salvata = await repository.findById(legaEsistente.id);
-      expect(salvata?.nome, 'Champions Giovedi');
-    });
+  /// Codice d'invito valido secondo D29: 8 caratteri senza 0/O e 1/I.
+  final formatoCodice = RegExp(r'^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$');
 
-    // Senza id TF (richiesta dei PM): rinominare la lega con il proprio nome,
-    // cambiando solo maiuscole o spazi, e' permesso.
-    test('proprio nome con maiuscole diverse: modifica permessa', () async {
-      final modificata = await control.modificaDettagliLega(
-        idLega: legaEsistente.id,
-        nome: ' CHAMPIONS giovedi ',
+  /// Prepara una creazione che va a buon fine: nome libero, codice mai usato e
+  /// repository che restituisce la lega salvata con l'id assegnato dal DB.
+  void preparaCreazione() {
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => false);
+    when(() => mockLegaRepository.findByCodiceInvito(any()))
+        .thenAnswer((_) async => null);
+    when(() => mockLegaRepository.createLega(any(), any()))
+        .thenAnswer((invocation) async {
+          final richiesta = invocation.positionalArguments.first as Lega;
+          return Lega(
+            id: idLega,
+            nome: richiesta.nome,
+            tipologiaMatch: richiesta.tipologiaMatch,
+            privacy: richiesta.privacy,
+            codiceInvito: richiesta.codiceInvito,
+            scadenzaCodiceInvito: richiesta.scadenzaCodiceInvito,
+          );
+        });
+  }
+
+  /// Controlla che la lega sia stata salvata una sola volta, con il creatore
+  /// come Amministratore (secondo argomento di createLega, D23).
+  Lega legaSalvata() =>
+      verify(() => mockLegaRepository.createLega(captureAny(), idGiocatore))
+              .captured
+              .single
+          as Lega;
+
+  // TC_2.1_5: dati validi, la lega privata viene creata con un codice d'invito.
+  test('tc_2_1_5_dati_validi_creano_lega_privata', () async {
+    preparaCreazione();
+
+    final lega = await control.creaLega(
+      nome: 'Amici del Calcetto',
+      tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+      privacy: PrivacyLega.privata,
+      idGiocatore: idGiocatore,
+    );
+
+    final salvata = legaSalvata();
+    expect(salvata.nome, 'Amici del Calcetto');
+    expect(salvata.tipologiaMatch, TipologiaMatch.cinqueVsCinque);
+    expect(salvata.privacy, PrivacyLega.privata);
+    expect(salvata.codiceInvito, matches(formatoCodice));
+    expect(lega.codiceInvito, salvata.codiceInvito);
+    // L'univocita' del codice si verifica prima di salvarlo.
+    verify(() => mockLegaRepository.findByCodiceInvito(salvata.codiceInvito!))
+        .called(1);
+  });
+
+  // TC_2.1_6: la lega pubblica viene creata e salvata come Pubblica. La
+  // visibilita' nella ricerca e l'accesso diretto (UC_LEG_1 A1) dipendono da
+  // questo valore: la ricerca e' del repository, l'accesso diretto e'
+  // verificato da TC_2.2_11.
+  test('tc_2_1_6_dati_validi_creano_lega_pubblica', () async {
+    preparaCreazione();
+
+    final lega = await control.creaLega(
+      nome: 'Calcio Aperto Salerno',
+      tipologiaMatch: TipologiaMatch.setteVsSette,
+      privacy: PrivacyLega.pubblica,
+      idGiocatore: idGiocatore,
+    );
+
+    final salvata = legaSalvata();
+    expect(salvata.nome, 'Calcio Aperto Salerno');
+    expect(salvata.tipologiaMatch, TipologiaMatch.setteVsSette);
+    expect(salvata.privacy, PrivacyLega.pubblica);
+    expect(salvata.codiceInvito, matches(formatoCodice));
+    expect(lega.privacy, PrivacyLega.pubblica);
+  });
+
+  // TC_2.1_7: un membro non amministratore non può modificare la lega.
+  test('tc_2_1_7_giocatore_non_amministratore_non_modifica_lega', () async {
+    preparaModifica(amministratore: false);
+
+    await expectLater(
+      control.modificaDettagliLega(
+        idLega: idLega,
+        nome: 'Amici del Calcetto',
         tipologiaMatch: TipologiaMatch.cinqueVsCinque,
         privacy: PrivacyLega.privata,
         idGiocatore: idGiocatore,
-      );
+      ),
+      throwsA(isA<OperazioneNonPermessaException>()),
+    );
 
-      expect(modificata.nome, 'CHAMPIONS giovedi');
-      expect(
-        (await repository.findById(legaEsistente.id))?.nome,
-        'CHAMPIONS giovedi',
-      );
-    });
+    verifyNever(() => mockLegaRepository.updateLega(any()));
+  });
+
+  // TC_2.1_8: il nome nuovo vuoto non viene salvato neanche dall'amministratore.
+  test('tc_2_1_8_nome_nuovo_vuoto_blocca_modifica', () async {
+    preparaModifica(amministratore: true);
+
+    await expectLater(
+      control.modificaDettagliLega(
+        idLega: idLega,
+        nome: '',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<DatiLegaNonValidiException>().having(
+          (exception) => exception.campo,
+          'campo',
+          DatiLegaNonValidiException.nome,
+        ),
+      ),
+    );
+
+    verifyNever(() => mockLegaRepository.updateLega(any()));
+  });
+
+  // TC_2.1_8 (oracolo): anche in modifica il messaggio per il nome vuoto
+  // segnala i limiti da 1 a 30 caratteri (KCK-365).
+  test('tc_2_1_8_messaggio_nome_nuovo_vuoto_indica_limiti_1_30', () async {
+    preparaModifica(amministratore: true);
+
+    await expectLater(
+      control.modificaDettagliLega(
+        idLega: idLega,
+        nome: '',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<DatiLegaNonValidiException>().having(
+          (exception) => exception.message,
+          'message',
+          allOf(contains('tra 1 e 30'), contains('caratteri')),
+        ),
+      ),
+    );
+  });
+
+  // TC_2.1_9: il nuovo nome Calcetto Giovedì Sera appartiene già a un'altra lega.
+  test('tc_2_1_9_nome_nuovo_gia_in_uso_blocca_modifica', () async {
+    preparaModifica(amministratore: true);
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => true);
+
+    await expectLater(
+      control.modificaDettagliLega(
+        idLega: idLega,
+        nome: 'Calcetto Giovedì Sera',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(isA<NomeLegaGiaInUsoException>()),
+    );
+
+    verifyNever(() => mockLegaRepository.updateLega(any()));
+  });
+
+  // TC_2.1_9 (oracolo): anche in modifica il messaggio invita a scegliere un
+  // nome univoco (KCK-374).
+  test('tc_2_1_9_messaggio_nome_in_uso_invita_nome_univoco', () async {
+    preparaModifica(amministratore: true);
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => true);
+
+    await expectLater(
+      control.modificaDettagliLega(
+        idLega: idLega,
+        nome: 'Calcetto Giovedì Sera',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<NomeLegaGiaInUsoException>().having(
+          (exception) => exception.message,
+          'message',
+          contains('univoc'),
+        ),
+      ),
+    );
+  });
+
+  // TC_2.1_10: l'amministratore salva un nome nuovo non ancora registrato.
+  test('tc_2_1_10_nome_nuovo_valido_viene_salvato', () async {
+    preparaModifica(amministratore: true);
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => false);
+    when(() => mockLegaRepository.updateLega(any())).thenAnswer(
+      (invocation) async => invocation.positionalArguments.first as Lega,
+    );
+
+    final lega = await control.modificaDettagliLega(
+      idLega: idLega,
+      nome: 'Amici del Giovedì',
+      tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+      privacy: PrivacyLega.privata,
+      idGiocatore: idGiocatore,
+    );
+
+    final salvata =
+        verify(() => mockLegaRepository.updateLega(captureAny()))
+                .captured
+                .single
+            as Lega;
+    expect(salvata.id, idLega);
+    expect(salvata.nome, 'Amici del Giovedì');
+    // La lega restituita e' quella che la dashboard mostra aggiornata.
+    expect(lega.nome, 'Amici del Giovedì');
+  });
+
+  // TC_2.2_1: un membro non amministratore non può generare inviti.
+  test('tc_2_2_1_giocatore_non_amministratore_non_genera_inviti', () async {
+    when(() => mockLegaRepository.isAmministratore(any(), any()))
+        .thenAnswer((_) async => false);
+
+    await expectLater(
+      control.generaCodiceInvito(idLega: idLega, idGiocatore: idGiocatore),
+      throwsA(isA<CondivisioneInvitoNonPermessaException>()),
+    );
+
+    verifyNever(() => mockLegaRepository.updateLega(any()));
+  });
+
+  // TC_2.2_2: l'amministratore genera un nuovo codice e il relativo link. La
+  // TCS non dice se esiste gia' un codice: si parte da uno scaduto, perche' un
+  // codice ancora valido viene riusato e non se ne genererebbe uno nuovo.
+  test('tc_2_2_2_amministratore_genera_codice_e_link', () async {
+    when(() => mockLegaRepository.isAmministratore(idLega, idGiocatore))
+        .thenAnswer((_) async => true);
+    when(() => mockLegaRepository.findById(idLega)).thenAnswer(
+      (_) async => Lega(
+        id: idLega,
+        nome: 'Amici del Calcetto',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        codiceInvito: 'KCK2A2B2',
+        scadenzaCodiceInvito: DateTime.utc(2020),
+      ),
+    );
+    when(() => mockLegaRepository.findByCodiceInvito(any()))
+        .thenAnswer((_) async => null);
+    when(() => mockLegaRepository.updateLega(any())).thenAnswer(
+      (invocation) async => invocation.positionalArguments.first as Lega,
+    );
+
+    final link = await control.generaLinkInvito(
+      idLega: idLega,
+      idGiocatore: idGiocatore,
+    );
+
+    final salvata =
+        verify(() => mockLegaRepository.updateLega(captureAny()))
+                .captured
+                .single
+            as Lega;
+    expect(salvata.id, idLega);
+    expect(salvata.codiceInvito, matches(formatoCodice));
+    expect(salvata.codiceInvito, isNot('KCK2A2B2'));
+    expect(link, '$indirizzoBaseInvito#/lega/invito/${salvata.codiceInvito}');
+    // Univocita' del nuovo codice.
+    verify(() => mockLegaRepository.findByCodiceInvito(salvata.codiceInvito!))
+        .called(1);
   });
 }

@@ -1,5 +1,6 @@
 import 'package:kickly/core/errors/app_exception.dart';
 
+import '../domain/partita.dart';
 import '../domain/prenotazione.dart';
 import '../domain/prenotazione_repository.dart';
 
@@ -100,6 +101,25 @@ class InMemoryPrenotazioneRepository implements PrenotazioneRepository {
     return _prenotazioni.values
         .where((prenotazione) => prenotazione.campoId == campoId)
         .toList();
+  }
+
+  @override
+  /// Stub in attesa dell'implementazione della ricerca tramite RPC.
+  Future<List<String>> findSlotOccupati(
+    String campoId,
+    DateTime inizio,
+    DateTime fine,
+  ) {
+    throw UnimplementedError();
+  }
+
+  @override
+  /// Stub in attesa dell'implementazione della creazione atomica tramite RPC.
+  Future<({Partita partita, Prenotazione prenotazione})> creaPartitaConSlot(
+    Partita partita,
+    Prenotazione prenotazione,
+  ) {
+    throw UnimplementedError();
   }
 
   @override

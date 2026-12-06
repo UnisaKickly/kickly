@@ -17,18 +17,28 @@
 // GestioneLegaControl.visualizzaLeghe() -> LegaRepository.findByGiocatore()
 // -> LegaRepository.isAmministratore() per ogni lega.
 // Gestione membri (RF_LEG_3, KCK-222), dalla DashboardLega:
-// lista: visualizzaMembri() -> findById() -> findMembri() ->
-// isAmministratore() per ogni membro;
+// lista: visualizzaMembri() -> findById() -> findMembriConRuolo();
 // promozione: promuoviAdAmministratore() -> findById() -> isAmministratore()
-// -> findMembri() -> isAmministratore() del membro -> promuoviAdAdmin();
+// -> findMembriConRuolo() -> promuoviAdAdmin();
 // rimozione: rimuoviMembro() -> findById() -> isAmministratore() ->
-// findMembri() -> isAmministratore() di ogni membro (conteggio degli
-// amministratori) -> LegaRepository.rimuoviMembro().
+// findMembriConRuolo() (anche per contare gli amministratori) ->
+// LegaRepository.rimuoviMembro().
+// findMembriConRuolo legge nome, cognome e ruolo con un'unica query
+// (funzione SQL membri_lega, KCK-276).
+// Dashboard (RF_LEG_4, KCK-340; non c'e' un sequence diagram): DashboardLega
+// -> visualizzaDashboardLega() -> findById() -> findMembriConRuolo() ->
+// controllo dell'appartenenza (D17) ->
+// GestionePartitaControl.visualizzaPartiteLega() (component.puml ammette
+// solo Leghe -> Control di Partite, non PartitaRepository) -> riepilogo alla
+// GUI. Le statistiche di gol e assist della lega sono rinviate a KCK-351
+// (decisione dei PM su KCK-340).
 // La validazione dei dati sta qui, non nella GUI ne' nel repository (ticket
 // KCK-242). Nessun import di Flutter o di SDK esterni (DG9).
 import 'dart:math';
 
 import '../../../core/errors/app_exception.dart';
+import '../../partite/domain/gestione_partita_control.dart';
+import '../../partite/domain/partita.dart';
 import 'gestione_adesione_control.dart';
 import 'lega.dart';
 import 'lega_repository.dart';
@@ -70,7 +80,10 @@ class DatiLegaNonValidiException extends AppException {
   static String _messaggioPer(String campo) {
     switch (campo) {
       case nome:
-        return 'Inserisci il nome della lega';
+        // Oracolo di TC_2.1_1 e TC_2.1_8: il messaggio per il nome vuoto deve
+        // citare i limiti ammessi (da 1 a 30 caratteri).
+        return 'Il nome della lega deve contenere tra 1 e '
+            '${GestioneLegaControl.lunghezzaMassimaNome} caratteri';
       case tipologiaMatch:
         return 'Scegli una tipologia di match valida';
       default:
@@ -85,7 +98,12 @@ class DatiLegaNonValidiException extends AppException {
 class NomeLegaGiaInUsoException extends AppException {
   /// Crea l'errore con il messaggio di E1.
   NomeLegaGiaInUsoException({super.originalError, super.stackTrace})
-    : super(message: 'Nome lega gia\' in uso', code: 'nome_lega_in_uso');
+    : super(
+        // Oracolo di TC_2.1_2 e TC_2.1_9: il messaggio invita a scegliere un
+        // nome univoco; resta il testo di E1 «Nome lega gia' in uso».
+        message: 'Nome lega gia\' in uso: scegli un nome univoco',
+        code: 'nome_lega_in_uso',
+      );
 
   /// Campo del modulo da evidenziare (sempre il nome).
   String get campo => DatiLegaNonValidiException.nome;
@@ -160,19 +178,46 @@ class MembroNonTrovatoException extends AppException {
       );
 }
 
-/// Gestisce creazione, modifica e membri di una lega (UC_LEG_1 passi 1-4,
-/// RF_LEG_1, RF_LEG_3).
+/// Dashboard della lega aperta da chi non ne e' membro (D17, RF_LEG_4).
 ///
-/// Legge e scrive i dati solo tramite LegaRepository. L'id del Giocatore lo
+/// Un non membro non vede la DashboardLega. [legaPubblica] dice alla GUI
+/// cosa mostrare: per una lega pubblica il comando per unirsi (UC_LEG_1 A1),
+/// per una privata il messaggio di D17. Di norma la RLS nasconde gia' le
+/// leghe private ai non membri (che ricevono [LegaNonTrovataException]):
+/// il caso privato resta per coerenza con D17.
+class DashboardLegaNonVisibileException extends AppException {
+  /// Crea l'errore con il messaggio adatto alla privacy della lega.
+  DashboardLegaNonVisibileException({required this.legaPubblica})
+    : super(
+        message: legaPubblica
+            ? 'Unisciti alla lega per vederne la dashboard'
+            : 'Lega privata: serve un invito',
+        code: 'dashboard_lega_non_visibile',
+      );
+
+  /// Vero se la lega e' pubblica: la GUI mostra il comando per unirsi.
+  final bool legaPubblica;
+}
+
+/// Gestisce creazione, modifica, membri e dashboard di una lega (UC_LEG_1
+/// passi 1-4, RF_LEG_1, RF_LEG_3, RF_LEG_4).
+///
+/// Legge e scrive i dati delle leghe tramite LegaRepository; le partite
+/// della lega le chiede a GestionePartitaControl (component.puml:
+/// LegheControl ..> PartiteControl). L'id del Giocatore lo
 /// passa la GUI: nel component diagram dell'SDD il Control delle leghe non
 /// dipende da Gestione Utenza.
 class GestioneLegaControl {
-  /// Crea il Control con il repository delle leghe.
+  /// Crea il Control con il repository delle leghe e il Control delle
+  /// partite, che fornisce prossime partite e storico alla dashboard
+  /// (RF_LEG_4). E' obbligatorio: un cablaggio dimenticato deve fallire in
+  /// compilazione, non a runtime sulla dashboard (decisione dei PM, KCK-340).
   ///
   /// [orologio] restituisce l'ora attuale; si puo' sostituire nei test per
   /// avere una scadenza del codice d'invito prevedibile.
   GestioneLegaControl({
     required this._legaRepository,
+    required this._gestionePartitaControl,
     DateTime Function()? orologio,
   }) : _orologio = orologio ?? DateTime.now;
 
@@ -207,27 +252,33 @@ class GestioneLegaControl {
   static const _codiceUltimoAmministratore = '23514';
 
   final LegaRepository _legaRepository;
+  final GestionePartitaControl _gestionePartitaControl;
   final DateTime Function() _orologio;
   final Random _casuale = Random.secure();
 
   /// Registra una nuova lega e ne nomina amministratore chi la crea.
   ///
-  /// [tipologiaMatch] e' uno dei valori di [TipologiaMatch] e [privacy] uno
-  /// dei valori di [PrivacyLega]. Restituisce la lega salvata, con il codice
-  /// d'invito univoco e la sua scadenza, che la GUI mostra nella
-  /// DashboardLega (passo 4). Una lega pubblica (A1) e' visibile nella ricerca
-  /// globale tramite LegaRepository.findPubbliche().
+  /// [tipologiaMatch] e [privacy] sono nulli se non selezionati; quando
+  /// presenti, devono appartenere rispettivamente a [TipologiaMatch] e
+  /// [PrivacyLega]. Restituisce la lega salvata, con il codice d'invito
+  /// univoco e la sua scadenza, che la GUI mostra nella DashboardLega
+  /// (passo 4). Una lega pubblica (A1) e' visibile nella ricerca globale
+  /// tramite LegaRepository.findPubbliche().
   /// Lancia [DatiLegaNonValidiException] se un dato non e' valido e
   /// [NomeLegaGiaInUsoException] se il nome e' gia' usato (E1); gli altri
   /// errori (es. rete) arrivano come AppException del repository.
   Future<Lega> creaLega({
     required String nome,
-    required String tipologiaMatch,
-    required String privacy,
+    required String? tipologiaMatch,
+    required String? privacy,
     required String idGiocatore,
   }) async {
     final String nomePulito = nome.trim();
-    _validaDati(nomePulito, tipologiaMatch, privacy);
+    final ({String tipologiaMatch, String privacy}) datiValidi = _validaDati(
+      nomePulito,
+      tipologiaMatch,
+      privacy,
+    );
 
     if (await _legaRepository.existsByNome(nomePulito)) {
       throw NomeLegaGiaInUsoException();
@@ -242,8 +293,8 @@ class GestioneLegaControl {
       final Lega nuovaLega = Lega(
         id: '',
         nome: nomePulito,
-        tipologiaMatch: tipologiaMatch,
-        privacy: privacy,
+        tipologiaMatch: datiValidi.tipologiaMatch,
+        privacy: datiValidi.privacy,
         codiceInvito: codiceInvito,
         scadenzaCodiceInvito: _orologio().add(durataCodiceInvito),
       );
@@ -285,12 +336,16 @@ class GestioneLegaControl {
   Future<Lega> modificaDettagliLega({
     required String idLega,
     required String nome,
-    required String tipologiaMatch,
-    required String privacy,
+    required String? tipologiaMatch,
+    required String? privacy,
     required String idGiocatore,
   }) async {
     final String nomePulito = nome.trim();
-    _validaDati(nomePulito, tipologiaMatch, privacy);
+    final ({String tipologiaMatch, String privacy}) datiValidi = _validaDati(
+      nomePulito,
+      tipologiaMatch,
+      privacy,
+    );
 
     final Lega? legaAttuale = await _legaRepository.findById(idLega);
     if (legaAttuale == null) {
@@ -313,8 +368,8 @@ class GestioneLegaControl {
     final Lega legaModificata = Lega(
       id: legaAttuale.id,
       nome: nomePulito,
-      tipologiaMatch: tipologiaMatch,
-      privacy: privacy,
+      tipologiaMatch: datiValidi.tipologiaMatch,
+      privacy: datiValidi.privacy,
       codiceInvito: legaAttuale.codiceInvito,
       scadenzaCodiceInvito: legaAttuale.scadenzaCodiceInvito,
     );
@@ -391,6 +446,41 @@ class GestioneLegaControl {
     );
   }
 
+  /// Sostituisce il codice d'invito della lega con uno nuovo valido per sette
+  /// giorni; solo un amministratore puo' richiedere la rigenerazione (D32).
+  Future<Lega> rigeneraCodiceInvito(String idLega, String idGiocatore) async {
+    if (!await _legaRepository.isAmministratore(idLega, idGiocatore)) {
+      throw CondivisioneInvitoNonPermessaException();
+    }
+
+    final Lega? lega = await _legaRepository.findById(idLega);
+    if (lega == null) {
+      throw LegaNonTrovataException();
+    }
+
+    for (var tentativo = 1; tentativo <= _tentativiCodice; tentativo++) {
+      final String nuovoCodice = await _generaCodiceInvito();
+      final Lega legaAggiornata = Lega(
+        id: lega.id,
+        nome: lega.nome,
+        tipologiaMatch: lega.tipologiaMatch,
+        privacy: lega.privacy,
+        codiceInvito: nuovoCodice,
+        scadenzaCodiceInvito: _orologio().add(durataCodiceInvito),
+      );
+      try {
+        return await _legaRepository.updateLega(legaAggiornata);
+      } on AppException catch (error) {
+        if (error.code != _codiceDuplicato || tentativo >= _tentativiCodice) {
+          rethrow;
+        }
+      }
+    }
+    throw AppException.unexpected(
+      originalError: StateError('Nessun codice d\'invito libero trovato.'),
+    );
+  }
+
   /// Genera il link d'invito valido per una lega amministrata dal Giocatore.
   ///
   /// Riutilizza [generaCodiceInvito] per preservare autorizzazione, scadenza
@@ -429,26 +519,30 @@ class GestioneLegaControl {
     ];
   }
 
-  /// Restituisce i membri della lega, ciascuno con il suo ruolo (RF_LEG_3).
+  /// Restituisce i membri della lega con nome, cognome e ruolo (RF_LEG_3).
   ///
   /// La lista la vede ogni membro della lega, perche' anche la DashboardLega
   /// dei membri mostra i partecipanti (RF_LEG_4, mock-up UI_LEG_3); chi non e'
   /// membro non vede la lega (D17) e riceve [GestioneMembriNonPermessaException].
-  /// [amministratore] serve alla GUI per il badge ADMIN e per mostrare i
-  /// comandi riservati solo agli amministratori (D13).
+  /// Nome e cognome servono alla card "Membri iscritti" di UI_LEG_3;
+  /// [MembroLega.amministratore] al badge ADMIN e ai comandi riservati agli
+  /// amministratori (D13). I dati arrivano con un'unica lettura del
+  /// repository (KCK-276).
   /// Lancia [LegaNonTrovataException] se la lega non esiste.
-  Future<List<({String idGiocatore, bool amministratore})>> visualizzaMembri({
+  Future<List<MembroLega>> visualizzaMembri({
     required String idLega,
     required String idGiocatore,
   }) async {
     await _trovaLega(idLega);
-    final List<String> membri = await _legaRepository.findMembri(idLega);
-    if (!membri.contains(idGiocatore)) {
+    final List<MembroLega> membri = await _legaRepository.findMembriConRuolo(
+      idLega,
+    );
+    if (!membri.any((MembroLega m) => m.idGiocatore == idGiocatore)) {
       throw GestioneMembriNonPermessaException(
         messaggio: 'Solo i membri della lega ne vedono la lista dei membri',
       );
     }
-    return _conRuolo(idLega, membri);
+    return membri;
   }
 
   /// Promuove un membro della lega ad amministratore (RF_LEG_3, TF_LEG_20).
@@ -464,8 +558,11 @@ class GestioneLegaControl {
     required String idGiocatore,
   }) async {
     await _verificaAmministratore(idLega, idGiocatore);
-    await _verificaMembro(idLega, idMembro);
-    if (await _legaRepository.isAmministratore(idLega, idMembro)) {
+    final (:MembroLega membro, membri: _) = await _verificaMembro(
+      idLega,
+      idMembro,
+    );
+    if (membro.amministratore) {
       return;
     }
     await _legaRepository.promuoviAdAdmin(idLega, idMembro);
@@ -485,14 +582,13 @@ class GestioneLegaControl {
     required String idGiocatore,
   }) async {
     await _verificaAmministratore(idLega, idGiocatore);
-    final List<String> membri = await _verificaMembro(idLega, idMembro);
+    final (:MembroLega membro, :List<MembroLega> membri) =
+        await _verificaMembro(idLega, idMembro);
 
-    final ruoli = await _conRuolo(idLega, membri);
-    final int amministratori = ruoli.where((m) => m.amministratore).length;
-    final bool membroAmministratore = ruoli.any(
-      (m) => m.idGiocatore == idMembro && m.amministratore,
-    );
-    if (membroAmministratore && amministratori <= 1) {
+    final int amministratori = membri
+        .where((MembroLega m) => m.amministratore)
+        .length;
+    if (membro.amministratore && amministratori <= 1) {
       throw UnicoAmministratoreException();
     }
 
@@ -509,6 +605,53 @@ class GestioneLegaControl {
       }
       rethrow;
     }
+  }
+
+  /// Restituisce i dati della DashboardLega (RF_LEG_4, UI_LEG_3).
+  ///
+  /// [idGiocatore] e' chi apre la dashboard. Il riepilogo contiene la lega
+  /// (con codice d'invito e scadenza), i membri con ruolo, se chi chiede e'
+  /// amministratore (per i comandi riservati, D13), le prossime partite e lo
+  /// storico (solo partite Conclusa, D17). Le statistiche di gol e assist
+  /// sono rinviate a KCK-351 (decisione dei PM su KCK-340).
+  /// Ordine dei controlli (decisione dei PM su KCK-340): lega, membri,
+  /// appartenenza, poi partite, cosi' un non membro non legge le partite.
+  /// Lancia [LegaNonTrovataException] se la lega non esiste o non e' visibile
+  /// e [DashboardLegaNonVisibileException] se [idGiocatore] non e' membro
+  /// (D17); gli errori di rete arrivano come AppException del repository.
+  Future<
+    ({
+      Lega lega,
+      List<MembroLega> membri,
+      bool amministratore,
+      List<Partita> prossimePartite,
+      List<Partita> storico,
+    })
+  >
+  visualizzaDashboardLega({
+    required String idLega,
+    required String idGiocatore,
+  }) async {
+    final Lega lega = await _trovaLega(idLega);
+    final List<MembroLega> membri = await _legaRepository.findMembriConRuolo(
+      idLega,
+    );
+    final MembroLega? chiChiede = membri
+        .where((MembroLega m) => m.idGiocatore == idGiocatore)
+        .firstOrNull;
+    if (chiChiede == null) {
+      throw DashboardLegaNonVisibileException(
+        legaPubblica: lega.privacy == PrivacyLega.pubblica,
+      );
+    }
+    final partite = await _gestionePartitaControl.visualizzaPartiteLega(idLega);
+    return (
+      lega: lega,
+      membri: membri,
+      amministratore: chiChiede.amministratore,
+      prossimePartite: partite.prossime,
+      storico: partite.storico,
+    );
   }
 
   /// Restituisce la lega o lancia [LegaNonTrovataException].
@@ -534,29 +677,23 @@ class GestioneLegaControl {
     }
   }
 
-  /// Controlla che [idMembro] sia nella lista dei membri e la restituisce.
-  Future<List<String>> _verificaMembro(String idLega, String idMembro) async {
-    final List<String> membri = await _legaRepository.findMembri(idLega);
-    if (!membri.contains(idMembro)) {
-      throw MembroNonTrovatoException();
-    }
-    return membri;
-  }
-
-  /// Associa a ogni membro il suo ruolo nella lega.
-  Future<List<({String idGiocatore, bool amministratore})>> _conRuolo(
+  /// Cerca [idMembro] tra i membri della lega e restituisce il membro e
+  /// l'intera lista, letta con un'unica chiamata al repository (KCK-276).
+  ///
+  /// Lancia [MembroNonTrovatoException] se non e' membro della lega.
+  Future<({MembroLega membro, List<MembroLega> membri})> _verificaMembro(
     String idLega,
-    List<String> membri,
+    String idMembro,
   ) async {
-    final List<bool> ruoli = await Future.wait(
-      membri.map(
-        (String membro) => _legaRepository.isAmministratore(idLega, membro),
-      ),
+    final List<MembroLega> membri = await _legaRepository.findMembriConRuolo(
+      idLega,
     );
-    return [
-      for (var i = 0; i < membri.length; i++)
-        (idGiocatore: membri[i], amministratore: ruoli[i]),
-    ];
+    for (final MembroLega membro in membri) {
+      if (membro.idGiocatore == idMembro) {
+        return (membro: membro, membri: membri);
+      }
+    }
+    throw MembroNonTrovatoException();
   }
 
   /// Normalizza un nome come l'indice univoco del database (D21).
@@ -565,7 +702,11 @@ class GestioneLegaControl {
   /// Controlla i dati del modulo nell'ordine dei campi di FormLega.
   ///
   /// Si ferma al primo campo non valido, cosi' la GUI evidenzia quello.
-  void _validaDati(String nome, String tipologiaMatch, String privacy) {
+  ({String tipologiaMatch, String privacy}) _validaDati(
+    String nome,
+    String? tipologiaMatch,
+    String? privacy,
+  ) {
     if (nome.isEmpty) {
       throw DatiLegaNonValidiException(DatiLegaNonValidiException.nome);
     }
@@ -578,14 +719,16 @@ class GestioneLegaControl {
             'Il nome puo\' avere al massimo $lunghezzaMassimaNome caratteri',
       );
     }
-    if (!TipologiaMatch.valori.contains(tipologiaMatch)) {
+    if (tipologiaMatch == null ||
+        !TipologiaMatch.valori.contains(tipologiaMatch)) {
       throw DatiLegaNonValidiException(
         DatiLegaNonValidiException.tipologiaMatch,
       );
     }
-    if (!PrivacyLega.valori.contains(privacy)) {
+    if (privacy == null || !PrivacyLega.valori.contains(privacy)) {
       throw DatiLegaNonValidiException(DatiLegaNonValidiException.privacy);
     }
+    return (tipologiaMatch: tipologiaMatch, privacy: privacy);
   }
 
   /// Genera un codice d'invito che nessun'altra lega usa (passo 4: "codice

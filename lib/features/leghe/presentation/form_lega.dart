@@ -39,10 +39,10 @@ class _FormLegaState extends ConsumerState<FormLega> {
   late final TextEditingController _nome;
 
   /// Tipologia scelta, uno dei valori di [TipologiaMatch].
-  late String _tipologiaMatch;
+  String? _tipologiaMatch;
 
   /// Privacy scelta, uno dei valori di [PrivacyLega].
-  late String _privacy;
+  String? _privacy;
 
   /// True mentre la richiesta al Control e' in corso.
   bool _caricamento = false;
@@ -59,16 +59,13 @@ class _FormLegaState extends ConsumerState<FormLega> {
   bool get _inModifica => widget.lega != null;
 
   @override
-  /// Precompila i campi con la lega da modificare o con i valori iniziali.
-  ///
-  /// In creazione la privacy parte da Privata, come l'esempio del passo 3
-  /// di UC_LEG_1; il formato da 5 vs 5, primo dell'elenco di RF_LEG_1.
+  /// Precompila i campi solo quando il modulo modifica una lega esistente.
   void initState() {
     super.initState();
     final Lega? lega = widget.lega;
     _nome = TextEditingController(text: lega?.nome ?? '');
-    _tipologiaMatch = lega?.tipologiaMatch ?? TipologiaMatch.cinqueVsCinque;
-    _privacy = lega?.privacy ?? PrivacyLega.privata;
+    _tipologiaMatch = lega?.tipologiaMatch;
+    _privacy = lega?.privacy;
   }
 
   @override
@@ -183,7 +180,10 @@ class _FormLegaState extends ConsumerState<FormLega> {
 
   /// Descrizione del formato scelto (UI_LEG_2): giocatori in campo per
   /// partita, cioe' il doppio dei giocatori per squadra.
-  static String descrizioneFormato(String tipologiaMatch) {
+  static String descrizioneFormato(String? tipologiaMatch) {
+    if (tipologiaMatch == null) {
+      return 'Seleziona un formato di gioco';
+    }
     final int perSquadra = int.parse(tipologiaMatch.split('v').first);
     return 'Calcio a $perSquadra: ${perSquadra * 2} giocatori per partita.';
   }
@@ -260,7 +260,8 @@ class _FormLegaState extends ConsumerState<FormLega> {
                             ),
                           ),
                           const Divider(height: 32, color: ColoriKickly.bordo),
-                          _interruttorePrivacy(),
+                          _etichetta('LIVELLO DI PRIVACY', testo),
+                          _sceltaPrivacy(),
                         ],
                       ),
                     ),
@@ -352,42 +353,57 @@ class _FormLegaState extends ConsumerState<FormLega> {
     );
   }
 
-  /// Interruttore "Lega privata" (UI_LEG_2): spento = lega pubblica (A1).
-  Widget _interruttorePrivacy() {
-    final bool privata = _privacy == PrivacyLega.privata;
-    return SwitchListTile(
-      key: const Key('form_lega_privacy'),
-      contentPadding: EdgeInsets.zero,
-      value: privata,
-      activeThumbColor: Colors.black,
-      activeTrackColor: ColoriKickly.accento,
-      onChanged: _caricamento
-          ? null
-          : (bool valore) => setState(
-              () => _privacy = valore
-                  ? PrivacyLega.privata
-                  : PrivacyLega.pubblica,
-            ),
-      title: Text(
-        privata ? 'Lega privata' : 'Lega pubblica',
-        style: const TextStyle(
-          color: ColoriKickly.testo,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      subtitle: Text(
+  /// Mostra le scelte di privacy come chip, senza preselezione in creazione.
+  Widget _sceltaPrivacy() {
+    final String testoInformativo =
         _errorePrivacy ??
-            (privata
-                ? 'L\'accesso è consentito solo tramite il codice invito o '
-                      'il link condiviso dall\'amministratore.'
-                : 'La lega è visibile nella ricerca e chiunque può unirsi '
-                      'anche senza codice d\'invito.'),
-        style: TextStyle(
-          color: _errorePrivacy == null
-              ? ColoriKickly.testoSecondario
-              : ColoriKickly.errore,
+        (_privacy == null
+            ? 'Seleziona il livello di privacy'
+            : _privacy == PrivacyLega.privata
+            ? 'L\'accesso è consentito solo tramite il codice invito o '
+                  'il link condiviso dall\'amministratore.'
+            : 'La lega è visibile nella ricerca e chiunque può unirsi '
+                  'anche senza codice d\'invito.');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _chipPrivacy(PrivacyLega.privata, 'Lega privata'),
+            _chipPrivacy(PrivacyLega.pubblica, 'Lega pubblica'),
+          ],
         ),
-      ),
+        const SizedBox(height: 8),
+        Text(
+          testoInformativo,
+          style: TextStyle(
+            fontSize: 12,
+            color: _errorePrivacy == null
+                ? ColoriKickly.testoSecondario
+                : ColoriKickly.errore,
+          ),
+        ),
+      ],
     );
   }
+
+  /// Crea una chip per la scelta indicata della privacy della lega.
+  ChoiceChip _chipPrivacy(String privacy, String etichetta) => ChoiceChip(
+    key: Key('form_lega_privacy_$privacy'),
+    label: Text(etichetta),
+    selected: _privacy == privacy,
+    showCheckmark: false,
+    shape: const StadiumBorder(side: BorderSide(color: ColoriKickly.bordo)),
+    backgroundColor: ColoriKickly.card,
+    selectedColor: ColoriKickly.accento,
+    labelStyle: TextStyle(
+      fontWeight: FontWeight.w600,
+      color: _privacy == privacy ? Colors.black : ColoriKickly.testo,
+    ),
+    onSelected: _caricamento
+        ? null
+        : (bool _) => setState(() => _privacy = privacy),
+  );
 }

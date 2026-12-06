@@ -15,6 +15,19 @@ class CodiceInvitoNonValidoException extends AppException {
       );
 }
 
+/// Codice d'invito che non rispetta il formato definito in D29.
+///
+/// Permette alla GUI di distinguere un formato errato da un codice valido ma
+/// inesistente o scaduto.
+class CodiceInvitoFormatoNonValidoException extends AppException {
+  /// Crea l'errore leggibile mostrato quando il formato non e' valido.
+  CodiceInvitoFormatoNonValidoException()
+    : super(
+        message: 'Formato del codice invito non valido',
+        code: 'codice_invito_formato_non_valido',
+      );
+}
+
 /// Invito espresso con un codice esistente ma oltre la scadenza.
 ///
 /// Segnala l'E2 di UC_LEG_1 e impedisce l'adesione del Giocatore alla lega.
@@ -39,9 +52,13 @@ class LinkInvitoNonValidoException extends AppException {
 /// Evita una nuova adesione mantenendo invariato l'elenco dei membri.
 class GiocatoreGiaMembroException extends AppException {
   /// Crea l'errore leggibile mostrato per una doppia adesione.
-  GiocatoreGiaMembroException()
+  ///
+  /// Quando il Control conosce la lega, il messaggio la nomina esplicitamente.
+  GiocatoreGiaMembroException({String? nomeLega})
     : super(
-        message: 'Sei gia\' membro di questa lega',
+        message: nomeLega == null
+            ? "Sei gia' membro di questa lega"
+            : "Sei gia' membro della lega \"$nomeLega\"",
         code: 'giocatore_gia_membro',
       );
 }
@@ -74,32 +91,50 @@ class LegaNonTrovataException extends AppException {
 /// RF_LEG_2; per ora espone esclusivamente gli errori applicativi dell'adesione.
 class GestioneAdesioneControl {
   /// Crea il Control con il repository delle leghe.
-  ///
-  /// [orologio] rende verificabile nei test la scadenza degli inviti; in
-  /// produzione usa l'orologio di sistema.
-  GestioneAdesioneControl({
-    required this._legaRepository,
-    DateTime Function()? orologio,
-  }) : _orologio = orologio ?? DateTime.now;
+  // Il parametro pubblico mantiene privato il nome del campo interno.
+  GestioneAdesioneControl({required LegaRepository legaRepository})
+    // ignore: prefer_initializing_formals
+    : _legaRepository = legaRepository;
 
   final LegaRepository _legaRepository;
-  final DateTime Function() _orologio;
 
   /// Caratteri ammessi nel codice, uguali a quelli usati dalla generazione.
   static const _caratteriCodice = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
   /// Unisce il Giocatore a una lega tramite un codice d'invito valido.
   ///
-  /// Verifica esistenza e scadenza dell'invito prima di controllare se il
-  /// Giocatore appartiene gia' alla lega, evitando duplicati nell'associazione
-  /// molti-a-molti.
+  /// Valida la forma del codice; il repository verifica esistenza, scadenza e
+  /// appartenenza e registra l'adesione in un'unica operazione.
   Future<Lega> uniscitiConCodice({
     required String codiceInvito,
     required String idGiocatore,
   }) async {
-    final Lega lega = await _validaInvito(codiceInvito);
-    await _verificaNonMembro(lega.id, idGiocatore);
-    return _aggiungiMembroLega(lega, idGiocatore);
+    final String codiceNormalizzato = codiceInvito.trim().toUpperCase();
+    if (codiceNormalizzato.length !=
+            GestioneLegaControl.lunghezzaCodiceInvito ||
+        codiceNormalizzato.runes.any(
+          (int carattere) =>
+              !_caratteriCodice.contains(String.fromCharCode(carattere)),
+        )) {
+      throw CodiceInvitoFormatoNonValidoException();
+    }
+
+    try {
+      return await _legaRepository.uniscitiConCodice(
+        codiceNormalizzato,
+        idGiocatore,
+      );
+    } on GiocatoreGiaMembroException {
+      // Dopo il rifiuto, il giocatore è già membro e può leggere la lega anche
+      // se privata; il lookup arricchisce il messaggio senza esporla prima.
+      final Lega? lega = await _legaRepository.findByCodiceInvito(
+        codiceNormalizzato,
+      );
+      if (lega == null) {
+        rethrow;
+      }
+      throw GiocatoreGiaMembroException(nomeLega: lega.nome);
+    }
   }
 
   /// Unisce il Giocatore a una lega aperta dal link d'invito canonico.
@@ -112,6 +147,30 @@ class GestioneAdesioneControl {
   }) async {
     final String codice = _estraiCodiceDaLink(linkInvito);
     return uniscitiConCodice(codiceInvito: codice, idGiocatore: idGiocatore);
+  }
+
+  /// Cerca tra le leghe pubbliche, quelle visibili a tutti (UC_LEG_1 A1).
+  ///
+  /// Restituisce le leghe con privacy pubblica il cui nome contiene [testo],
+  /// senza distinguere maiuscole e minuscole; con [testo] vuoto restituisce
+  /// tutte le leghe pubbliche. Il risultato e' ordinato per nome, cosi' la
+  /// GUI lo mostra senza altra logica (DG12: filtro e ordine stanno nel
+  /// Control). Il Giocatore entra poi in una lega trovata con
+  /// [accediDirettamente], senza codice d'invito.
+  Future<List<Lega>> cercaLeghePubbliche({String testo = ''}) async {
+    final String filtro = testo.trim().toLowerCase();
+    final List<Lega> pubbliche = await _legaRepository.findPubbliche();
+    final List<Lega> trovate = pubbliche
+        .where(
+          (Lega lega) =>
+              lega.privacy == PrivacyLega.pubblica &&
+              lega.nome.toLowerCase().contains(filtro),
+        )
+        .toList();
+    trovate.sort(
+      (Lega a, Lega b) => a.nome.toLowerCase().compareTo(b.nome.toLowerCase()),
+    );
+    return trovate;
   }
 
   /// Unisce il Giocatore direttamente a una lega pubblica trovata in ricerca.
@@ -156,35 +215,6 @@ class GestioneAdesioneControl {
       throw LinkInvitoNonValidoException();
     }
     return codice;
-  }
-
-  /// Verifica esistenza e scadenza di un invito prima dell'adesione.
-  ///
-  /// Centralizza l'E2 di UC_LEG_1 cosi' entrambe le modalita' con invito
-  /// applicano gli stessi messaggi e gli stessi controlli temporali.
-  Future<Lega> _validaInvito(String codiceInvito) async {
-    final String codice = codiceInvito.trim().toUpperCase();
-    if (codice.isEmpty ||
-        codice.length != GestioneLegaControl.lunghezzaCodiceInvito) {
-      throw CodiceInvitoNonValidoException();
-    }
-    if (codice.runes.any(
-      (int carattere) =>
-          !_caratteriCodice.contains(String.fromCharCode(carattere)),
-    )) {
-      throw CodiceInvitoNonValidoException();
-    }
-
-    final Lega? lega = await _legaRepository.findByCodiceInvito(codice);
-    if (lega == null) {
-      throw CodiceInvitoNonValidoException();
-    }
-
-    final DateTime? scadenza = lega.scadenzaCodiceInvito;
-    if (scadenza == null || !_orologio().isBefore(scadenza)) {
-      throw CodiceInvitoScadutoException();
-    }
-    return lega;
   }
 
   /// Verifica che il Giocatore non sia gia' membro della lega.
