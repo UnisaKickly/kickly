@@ -1,9 +1,8 @@
 // Boundary FormOnboarding della tabella degli oggetti del RAD: consente di
 // scegliere il ruolo prima della configurazione specifica.
 //
-// Il Giocatore prosegue con la Player Card (UI_4); il Gestore del Campo, dopo
-// la conferma, passa alla configurazione della struttura (UI_GES_1, UC_ACC_1
-// flusso A1).
+// In questo ticket solo il percorso Giocatore è implementato; il Gestore resta
+// visibile ma non selezionabile fino al ticket KCK-223.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -27,7 +26,7 @@ class FormOnboarding extends StatefulWidget {
     this.ruoloConfermato = false,
   });
 
-  /// Control usato per confermare il ruolo scelto.
+  /// Control usato per confermare il ruolo Giocatore.
   final RegistrazioneControl? control;
 
   /// Identificativo dell'Account creato dal passo precedente.
@@ -46,14 +45,11 @@ class FormOnboarding extends StatefulWidget {
   State<FormOnboarding> createState() => _FormOnboardingState();
 }
 
-/// Stato UI_3: la scelta del ruolo diventa definitiva una sola volta.
+/// Stato UI_3: la selezione Giocatore diventa definitiva una sola volta.
 class _FormOnboardingState extends State<FormOnboarding> {
   bool _caricamento = false;
   String? _errore;
   bool _ruoloConfermato = false;
-
-  /// Ruolo evidenziato dall'utente; il Giocatore è la scelta di partenza.
-  String _ruoloScelto = RuoloAccount.giocatore;
   String? _accountId;
   String? _nome;
   String? _cognome;
@@ -73,10 +69,6 @@ class _FormOnboardingState extends State<FormOnboarding> {
       unawaited(_caricaAccount());
     }
   }
-
-  /// La scelta si può cambiare finché il ruolo non è stato salvato: dopo è
-  /// definitiva (UC_ACC_1) e le schede restano solo informative.
-  bool get _ruoloModificabile => !_ruoloConfermato && !_caricamento;
 
   bool get _datiAccountMancanti =>
       _accountId == null || _nome == null || _cognome == null || _eta == null;
@@ -115,8 +107,7 @@ class _FormOnboardingState extends State<FormOnboarding> {
     }
   }
 
-  /// Conferma il ruolo una sola volta e apre la configurazione successiva:
-  /// la Player Card per il Giocatore, la struttura per il Gestore del Campo.
+  /// Conferma il ruolo una sola volta e apre la configurazione Player Card.
   Future<void> _confermaRuolo() async {
     if (_caricamento) {
       return;
@@ -142,16 +133,6 @@ class _FormOnboardingState extends State<FormOnboarding> {
       _errore = null;
     });
     try {
-      if (_ruoloScelto == RuoloAccount.gestoreCampo) {
-        // Il Gestore non ha Player Card: l'onboarding si chiude subito e si
-        // passa alla configurazione della struttura (UC_ACC_1, A1).
-        await control.confermaRuolo(accountId, ruolo: _ruoloScelto);
-        if (!mounted) {
-          return;
-        }
-        context.go('/gestore');
-        return;
-      }
       await control.confermaRuolo(accountId);
       if (!mounted) {
         return;
@@ -237,13 +218,9 @@ class _FormOnboardingState extends State<FormOnboarding> {
                     descrizione:
                         'Partecipa alle partite, crea leghe tra amici, vota '
                         "l'MVP e accumula statistiche sulla tua player card.",
-                    selezionato: _ruoloScelto == RuoloAccount.giocatore,
-                    abilitato: _ruoloModificabile,
-                    coloreBordo: _ruoloScelto == RuoloAccount.giocatore
-                        ? accento
-                        : tema.colorScheme.outline,
-                    onTap: () =>
-                        setState(() => _ruoloScelto = RuoloAccount.giocatore),
+                    selezionato: true,
+                    abilitato: false,
+                    coloreBordo: accento,
                   ),
                   const SizedBox(height: 12),
                   _SchedaRuolo(
@@ -253,14 +230,10 @@ class _FormOnboardingState extends State<FormOnboarding> {
                     descrizione:
                         'Pubblica i tuoi campi, gestisci gli orari e le tariffe '
                         'e ricevi gli incassi delle prenotazioni.',
-                    selezionato: _ruoloScelto == RuoloAccount.gestoreCampo,
-                    abilitato: _ruoloModificabile,
-                    coloreBordo: _ruoloScelto == RuoloAccount.gestoreCampo
-                        ? accento
-                        : tema.colorScheme.outline,
-                    onTap: () => setState(
-                      () => _ruoloScelto = RuoloAccount.gestoreCampo,
-                    ),
+                    selezionato: false,
+                    abilitato: false,
+                    coloreBordo: tema.colorScheme.outline,
+                    indicazione: 'Disponibile a breve',
                   ),
                   const SizedBox(height: 18),
                   Text(
@@ -305,7 +278,7 @@ class _FormOnboardingState extends State<FormOnboarding> {
 
 /// Rappresenta una delle opzioni di ruolo mostrate nel mock-up UI_3.
 class _SchedaRuolo extends StatelessWidget {
-  /// Crea una card selezionabile, o solo informativa se già confermata.
+  /// Crea una card interattiva o informativa in base alla disponibilità.
   const _SchedaRuolo({
     required this.chiave,
     required this.titolo,
@@ -314,7 +287,7 @@ class _SchedaRuolo extends StatelessWidget {
     required this.selezionato,
     required this.abilitato,
     required this.coloreBordo,
-    this.onTap,
+    this.indicazione,
   });
 
   final Key chiave;
@@ -324,12 +297,10 @@ class _SchedaRuolo extends StatelessWidget {
   final bool selezionato;
   final bool abilitato;
   final Color coloreBordo;
-
-  /// Selezione della scheda; viene ignorata quando la scheda non è abilitata.
-  final VoidCallback? onTap;
+  final String? indicazione;
 
   @override
-  /// Mostra il ruolo e i dettagli, e lo seleziona al tocco se abilitata.
+  /// Mostra il ruolo, i dettagli e l'eventuale indicazione di disponibilità.
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
@@ -341,37 +312,43 @@ class _SchedaRuolo extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(color: coloreBordo),
         ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: abilitato ? onTap : null,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  selezionato
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        titolo,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(sottotitolo),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                selezionato
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      titolo,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(sottotitolo),
+                    const SizedBox(height: 8),
+                    Text(descrizione),
+                    if (indicazione != null) ...[
                       const SizedBox(height: 8),
-                      Text(descrizione),
+                      Text(
+                        indicazione!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ],
-                  ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

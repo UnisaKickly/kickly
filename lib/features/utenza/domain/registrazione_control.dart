@@ -3,7 +3,6 @@ import 'dart:async';
 import '../../../core/errors/app_exception.dart';
 import 'account.dart';
 import 'account_repository.dart';
-import 'gestore_campo.dart';
 import 'giocatore.dart';
 import 'validatore_email.dart';
 import 'validatore_password.dart';
@@ -84,44 +83,9 @@ class RegistrazioneControl {
     );
   }
 
-  /// Imposta come definitivo il ruolo scelto, Giocatore se non indicato.
-  ///
-  /// Per il Giocatore la Player Card si completa nel passo successivo. Il
-  /// Gestore del Campo non ne ha una (UC_ACC_1, flusso A1): nello stesso
-  /// passo si crea la riga di GestoreCampo e si chiude l'onboarding, come
-  /// prevede D11, cosi' dopo la conferma si apre subito la configurazione
-  /// della struttura (UI_GES_1). La riga nasce senza account pagamenti: il
-  /// collegamento con il fornitore si fa piu' tardi (D3).
-  Future<void> confermaRuolo(
-    String accountId, {
-    String ruolo = RuoloAccount.giocatore,
-  }) async {
-    await _accountRepository.salvaRuolo(accountId, ruolo);
-    if (ruolo != RuoloAccount.gestoreCampo) {
-      return;
-    }
-
-    final account = await _accountRepository.findById(accountId);
-    if (account == null) {
-      throw AppException.unexpected(
-        originalError: StateError(
-          'Account $accountId non trovato per confermare il ruolo Gestore.',
-        ),
-      );
-    }
-    await _accountRepository.completaOnboardingGestore(
-      GestoreCampo(
-        id: account.id,
-        ruoloAccount: RuoloAccount.gestoreCampo,
-        nome: account.nome,
-        cognome: account.cognome,
-        email: account.email,
-        eta: account.eta,
-        statoAccount: account.statoAccount,
-        statoOnboarding: StatoOnboarding.completato,
-        preferenzeNotifiche: account.preferenzeNotifiche,
-      ),
-    );
+  /// Imposta come definitivo il ruolo Giocatore e inizializza la Player Card.
+  Future<void> confermaRuolo(String accountId) {
+    return _accountRepository.salvaRuolo(accountId, RuoloAccount.giocatore);
   }
 
   /// Valida e salva i dati della Player Card, completando l'onboarding.
