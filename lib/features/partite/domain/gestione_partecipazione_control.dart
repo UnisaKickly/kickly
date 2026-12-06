@@ -192,11 +192,16 @@ class GestionePartecipazioneControl {
       risposta,
     );
     switch (esito.esito) {
-      case 'confermata' || 'ritirata' || 'gia_confermata':
+      case 'confermata' || 'ritirata':
         if (esito.postiRimasti == null || esito.statoPartita == null) {
           throw AppException.unexpected(originalError: esito);
         }
         return esito;
+      case 'gia_confermata':
+        throw AppException(
+          message: 'Hai già confermato la tua presenza a questa partita.',
+          code: 'gia_confermata',
+        );
       case 'partita_al_completo':
         throw PartitaAlCompletoException();
       case 'partita_non_aperta':
