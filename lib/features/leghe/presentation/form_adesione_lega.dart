@@ -129,9 +129,17 @@ class _FormAdesioneLegaState extends ConsumerState<FormAdesioneLega> {
             );
       if (!mounted) return;
       _vaiAllaLega(lega);
+    } on CodiceInvitoFormatoNonValidoException {
+      _mostraEsito(
+        () => _invitoNonValido = (
+          titolo: 'Codice non valido',
+          descrizione:
+              'Il formato del codice d\'invito non è valido. Controlla che '
+              'contenga 8 caratteri ammessi. Nessuna iscrizione è stata '
+              'registrata.',
+        ),
+      );
     } on CodiceInvitoNonValidoException {
-      // Il Control usa la stessa eccezione per formato errato (TC_2.2_3) e
-      // codice inesistente (E2): il messaggio copre entrambi i casi.
       _mostraEsito(
         () => _invitoNonValido = (
           titolo: 'Codice non valido',
@@ -145,9 +153,9 @@ class _FormAdesioneLegaState extends ConsumerState<FormAdesioneLega> {
         () => _invitoNonValido = (
           titolo: 'Codice scaduto',
           descrizione:
-              'Il codice ${_codiceMostrato(codice)} è scaduto. Chiedi '
-              'all\'amministratore della lega un nuovo invito. Nessuna '
-              'iscrizione è stata registrata.',
+              'Il codice ${_codiceMostrato(codice)} non è valido o è '
+              'scaduto. Chiedi all\'amministratore della lega un nuovo '
+              'invito. Nessuna iscrizione è stata registrata.',
         ),
       );
     } on LinkInvitoNonValidoException {

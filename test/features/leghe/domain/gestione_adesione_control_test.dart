@@ -51,7 +51,7 @@ void main() {
   test('tc_2_2_3_formato_codice_non_valido_blocca_adesione', () async {
     await expectLater(
       control.uniscitiConCodice(codiceInvito: '@@@', idGiocatore: idGiocatore),
-      throwsA(isA<CodiceInvitoNonValidoException>()),
+      throwsA(isA<CodiceInvitoFormatoNonValidoException>()),
     );
 
     verifyNever(() => legaRepository.findByCodiceInvito(any()));
@@ -77,6 +77,9 @@ void main() {
 
   // TC_2.2_5: l'invito è attivo ma il giocatore è già membro della lega.
   test('tc_2_2_5_giocatore_gia_membro_non_aderisce_con_codice', () async {
+    final lega = legaConInvito();
+    when(() => legaRepository.findByCodiceInvito(codiceInvito))
+        .thenAnswer((_) async => lega);
     when(() => legaRepository.uniscitiConCodice(codiceInvito, idGiocatore))
         .thenAnswer((_) => Future<Lega>.error(GiocatoreGiaMembroException()));
 
@@ -85,11 +88,18 @@ void main() {
         codiceInvito: codiceInvito,
         idGiocatore: idGiocatore,
       ),
-      throwsA(isA<GiocatoreGiaMembroException>()),
+      throwsA(
+        isA<GiocatoreGiaMembroException>().having(
+          (GiocatoreGiaMembroException errore) => errore.message,
+          'message',
+          "Sei gia' membro della lega \"Amici del Calcetto\"",
+        ),
+      ),
     );
 
     verify(() => legaRepository.uniscitiConCodice(codiceInvito, idGiocatore))
         .called(1);
+    verify(() => legaRepository.findByCodiceInvito(codiceInvito)).called(1);
   });
 
   // TC_2.2_6: con un codice valido il giocatore non ancora membro aderisce.
@@ -126,6 +136,9 @@ void main() {
 
   // TC_2.2_8: il giocatore già membro non si iscrive di nuovo tramite link attivo.
   test('tc_2_2_8_giocatore_gia_membro_non_aderisce_con_link', () async {
+    final lega = legaConInvito();
+    when(() => legaRepository.findByCodiceInvito(codiceInvito))
+        .thenAnswer((_) async => lega);
     when(() => legaRepository.uniscitiConCodice(codiceInvito, idGiocatore))
         .thenAnswer((_) => Future<Lega>.error(GiocatoreGiaMembroException()));
 
@@ -134,11 +147,18 @@ void main() {
         linkInvito: '$indirizzoBaseInvito#/lega/invito/$codiceInvito',
         idGiocatore: idGiocatore,
       ),
-      throwsA(isA<GiocatoreGiaMembroException>()),
+      throwsA(
+        isA<GiocatoreGiaMembroException>().having(
+          (GiocatoreGiaMembroException errore) => errore.message,
+          'message',
+          "Sei gia' membro della lega \"Amici del Calcetto\"",
+        ),
+      ),
     );
 
     verify(() => legaRepository.uniscitiConCodice(codiceInvito, idGiocatore))
         .called(1);
+    verify(() => legaRepository.findByCodiceInvito(codiceInvito)).called(1);
     verifyNever(() => legaRepository.aggiungiMembro(any(), any()));
   });
 

@@ -123,6 +123,44 @@ class SupabaseGatewayPagamenti implements GatewayPagamenti {
     }
   }
 
+  @override
+  /// Chiede alla Edge Function `pagamenti` (azione `onboarding_gestore`) di
+  /// creare o riprendere l'account di pagamento del Gestore e restituisce
+  /// l'URL della procedura guidata del fornitore.
+  Future<String> avviaCollegamentoAccount() async {
+    try {
+      final response = await _client.functions.invoke(
+        'pagamenti',
+        body: {'azione': 'onboarding_gestore'},
+      );
+      final data = response.data;
+      if (data is Map && data['url'] is String) {
+        final String url = data['url'] as String;
+        if (url.isNotEmpty) return url;
+      }
+      throw AppException.unexpected(originalError: data);
+    } on FunctionException catch (error, stackTrace) {
+      final codice = _codiceErroreFunzione(error);
+      if (codice != null) {
+        throw AppException(
+          message: 'Il collegamento dell\'account non e\' stato completato.',
+          code: codice,
+          originalError: error,
+          stackTrace: stackTrace,
+        );
+      }
+      if (error.status == 401) {
+        throw AppException.permission(
+          originalError: error,
+          stackTrace: stackTrace,
+        );
+      }
+      throw translateSupabaseError(error, stackTrace: stackTrace);
+    } catch (error, stackTrace) {
+      throw translateSupabaseError(error, stackTrace: stackTrace);
+    }
+  }
+
   /// Estrae il codice applicativo stabile dal payload d'errore della funzione.
   String? _codiceErroreFunzione(FunctionException error) {
     final details = error.details;

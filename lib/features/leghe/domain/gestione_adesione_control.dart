@@ -15,6 +15,19 @@ class CodiceInvitoNonValidoException extends AppException {
       );
 }
 
+/// Codice d'invito che non rispetta il formato definito in D29.
+///
+/// Permette alla GUI di distinguere un formato errato da un codice valido ma
+/// inesistente o scaduto.
+class CodiceInvitoFormatoNonValidoException extends AppException {
+  /// Crea l'errore leggibile mostrato quando il formato non e' valido.
+  CodiceInvitoFormatoNonValidoException()
+    : super(
+        message: 'Formato del codice invito non valido',
+        code: 'codice_invito_formato_non_valido',
+      );
+}
+
 /// Invito espresso con un codice esistente ma oltre la scadenza.
 ///
 /// Segnala l'E2 di UC_LEG_1 e impedisce l'adesione del Giocatore alla lega.
@@ -39,9 +52,13 @@ class LinkInvitoNonValidoException extends AppException {
 /// Evita una nuova adesione mantenendo invariato l'elenco dei membri.
 class GiocatoreGiaMembroException extends AppException {
   /// Crea l'errore leggibile mostrato per una doppia adesione.
-  GiocatoreGiaMembroException()
+  ///
+  /// Quando il Control conosce la lega, il messaggio la nomina esplicitamente.
+  GiocatoreGiaMembroException({String? nomeLega})
     : super(
-        message: 'Sei gia\' membro di questa lega',
+        message: nomeLega == null
+            ? "Sei gia' membro di questa lega"
+            : "Sei gia' membro della lega \"$nomeLega\"",
         code: 'giocatore_gia_membro',
       );
 }
@@ -99,10 +116,25 @@ class GestioneAdesioneControl {
           (int carattere) =>
               !_caratteriCodice.contains(String.fromCharCode(carattere)),
         )) {
-      throw CodiceInvitoNonValidoException();
+      throw CodiceInvitoFormatoNonValidoException();
     }
 
-    return _legaRepository.uniscitiConCodice(codiceNormalizzato, idGiocatore);
+    try {
+      return await _legaRepository.uniscitiConCodice(
+        codiceNormalizzato,
+        idGiocatore,
+      );
+    } on GiocatoreGiaMembroException {
+      // Dopo il rifiuto, il giocatore è già membro e può leggere la lega anche
+      // se privata; il lookup arricchisce il messaggio senza esporla prima.
+      final Lega? lega = await _legaRepository.findByCodiceInvito(
+        codiceNormalizzato,
+      );
+      if (lega == null) {
+        rethrow;
+      }
+      throw GiocatoreGiaMembroException(nomeLega: lega.nome);
+    }
   }
 
   /// Unisce il Giocatore a una lega aperta dal link d'invito canonico.
@@ -115,6 +147,30 @@ class GestioneAdesioneControl {
   }) async {
     final String codice = _estraiCodiceDaLink(linkInvito);
     return uniscitiConCodice(codiceInvito: codice, idGiocatore: idGiocatore);
+  }
+
+  /// Cerca tra le leghe pubbliche, quelle visibili a tutti (UC_LEG_1 A1).
+  ///
+  /// Restituisce le leghe con privacy pubblica il cui nome contiene [testo],
+  /// senza distinguere maiuscole e minuscole; con [testo] vuoto restituisce
+  /// tutte le leghe pubbliche. Il risultato e' ordinato per nome, cosi' la
+  /// GUI lo mostra senza altra logica (DG12: filtro e ordine stanno nel
+  /// Control). Il Giocatore entra poi in una lega trovata con
+  /// [accediDirettamente], senza codice d'invito.
+  Future<List<Lega>> cercaLeghePubbliche({String testo = ''}) async {
+    final String filtro = testo.trim().toLowerCase();
+    final List<Lega> pubbliche = await _legaRepository.findPubbliche();
+    final List<Lega> trovate = pubbliche
+        .where(
+          (Lega lega) =>
+              lega.privacy == PrivacyLega.pubblica &&
+              lega.nome.toLowerCase().contains(filtro),
+        )
+        .toList();
+    trovate.sort(
+      (Lega a, Lega b) => a.nome.toLowerCase().compareTo(b.nome.toLowerCase()),
+    );
+    return trovate;
   }
 
   /// Unisce il Giocatore direttamente a una lega pubblica trovata in ricerca.

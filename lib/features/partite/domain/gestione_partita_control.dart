@@ -293,8 +293,18 @@ class GestionePartitaControl {
         await gestioneTransazioniControl.rimborsaQuote(partita.id);
       } on NessunaQuotaVersataException {
         // Partita senza quote versate: l'annullamento e' riuscito e non
-        // parte nessun rimborso (TC_5.3_2, KCK-323). Gli altri errori del
-        // rimborso (es. RimborsoNonRiuscitoException) arrivano alla GUI.
+        // parte nessun rimborso (TC_5.3_2, KCK-323).
+      } on RimborsoNonRiuscitoException {
+        rethrow;
+      } on AppException catch (errore, stackTrace) {
+        // La partita e' gia' Annullata e lo slot e' libero: qualunque altro
+        // errore del rimborso (codice sconosciuto, servizio non configurato)
+        // e' per l'utente un "rimborso non riuscito" da ritentare, non un
+        // annullamento fallito. Cosi' la GUI mostra la partita Annullata.
+        throw RimborsoNonRiuscitoException(
+          originalError: errore,
+          stackTrace: stackTrace,
+        );
       }
     }
   }
@@ -529,6 +539,90 @@ class GestionePartitaControl {
       tipologia: tipologiaDb,
       numPartecipantiRichiesti: numero,
     );
+  }
+
+  /// Numero minimo di partecipanti richiesti per [tipologia] ("5vs5" o
+  /// "5v5"): 2 volte i giocatori per squadra (D7), es. 10 per il 5vs5 e 14
+  /// per il 7vs7. Restituisce null se la tipologia non e' ammessa.
+  ///
+  /// Serve a FormCreazionePartita per portare il contatore a un valore valido
+  /// quando si cambia tipologia, senza ripetere la regola nella GUI.
+  int? numMinimoPartecipanti(String? tipologia) {
+    final tipologiaDb = _tipologiaPerDatabase(tipologia);
+    return tipologiaDb == null ? null : 2 * _giocatoriPerSquadra(tipologiaDb);
+  }
+
+  /// Orari di inizio liberi del campo [campoId] nel giorno [giorno] (UC_PAR_1
+  /// passo 2, "mostra disponibilita'" del RAD). Delega a
+  /// [PrenotazioneControl.slotLiberi]; con campo nullo restituisce una lista
+  /// vuota. Gli errori di rete arrivano come AppException del repository.
+  Future<List<DateTime>> visualizzaSlotLiberi(
+    String? campoId,
+    DateTime giorno,
+  ) async {
+    if (campoId == null || campoId.trim().isEmpty) return const [];
+    return prenotazioneControl.slotLiberi(campoId, giorno);
+  }
+
+  /// Prenotazioni dei campi del Gestore del Campo [gestoreCampoId], per la
+  /// DashboardGestore (UI_GES_2 "Prossime prenotazioni", UI_GES_4
+  /// "Prenotazioni e accrediti"; RAD: "consultare prenotazione e accrediti").
+  ///
+  /// Legge i campi del Gestore da GestioneCampiControl (dipendenza ammessa
+  /// Partite -> Strutture) e per ciascuno le prenotazioni dal repository:
+  /// la RLS di `prenotazione` le rende leggibili al Gestore del campo. Ogni
+  /// elemento riporta anche inizio e fine dello slot, ricavati da
+  /// `Prenotazione.intervallo` (UTC); le prenotazioni con intervallo non
+  /// interpretabile si ignorano. Ordine: dalla piu' vicina nel tempo alla
+  /// piu' lontana (inizio crescente).
+  ///
+  /// Non legge partita e quote: sono private dei giocatori e il Gestore non
+  /// le vede (D30), quindi tipologia e quote versate non fanno parte del
+  /// risultato.
+  Future<
+    List<
+      ({Campo campo, Prenotazione prenotazione, DateTime inizio, DateTime fine})
+    >
+  >
+  visualizzaPrenotazioniGestore(String gestoreCampoId) async {
+    final PrenotazioneRepository? prenotazioni = prenotazioneRepository;
+    if (prenotazioni == null) {
+      throw StateError(
+        'visualizzaPrenotazioniGestore richiede il PrenotazioneRepository.',
+      );
+    }
+    final List<Campo> campi = await gestioneCampiControl.visualizzaCampiGestore(
+      gestoreCampoId,
+    );
+    final risultato =
+        <
+          ({
+            Campo campo,
+            Prenotazione prenotazione,
+            DateTime inizio,
+            DateTime fine,
+          })
+        >[];
+    for (final Campo campo in campi) {
+      for (final Prenotazione p in await prenotazioni.findByCampo(campo.id)) {
+        final List<String> parti = p.intervallo.split('/');
+        final DateTime? inizio = parti.length == 2
+            ? DateTime.tryParse('${parti[0]}Z')
+            : null;
+        final DateTime? fine = parti.length == 2
+            ? DateTime.tryParse('${parti[1]}Z')
+            : null;
+        if (inizio == null || fine == null) continue;
+        risultato.add((
+          campo: campo,
+          prenotazione: p,
+          inizio: inizio,
+          fine: fine,
+        ));
+      }
+    }
+    risultato.sort((a, b) => a.inizio.compareTo(b.inizio));
+    return risultato;
   }
 
   /// Converte la tipologia della GUI ("5vs5", come nei casi d'uso) nel valore

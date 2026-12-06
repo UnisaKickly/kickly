@@ -1,6 +1,7 @@
 // ignore_for_file: close_sinks
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -140,7 +141,7 @@ class InMemoryPartecipazioneRepository implements PartecipazioneRepository {
   /// producono una sola conferma, come nel database.
   /// Il giocatore si legge al momento della chiamata, come il token della
   /// richiesta HTTP, non quando la richiesta esce dalla coda.
-  Future<String> registraRisposta(String partitaId, String risposta) {
+  Future<EsitoRsvp> registraRisposta(String partitaId, String risposta) {
     final giocatoreId = giocatoreAutenticatoId;
     final esito = _codaRsvp.then(
       (_) => _gestisciRsvp(partitaId, risposta, giocatoreId),
@@ -150,7 +151,7 @@ class InMemoryPartecipazioneRepository implements PartecipazioneRepository {
   }
 
   /// Logica di `gestisci_rsvp` (migration 20261124144500) sui dati in memoria.
-  Future<String> _gestisciRsvp(
+  Future<EsitoRsvp> _gestisciRsvp(
     String partitaId,
     String risposta,
     String? giocatoreId,
@@ -167,16 +168,20 @@ class InMemoryPartecipazioneRepository implements PartecipazioneRepository {
       throw ArgumentError.value(risposta, 'risposta', 'RSVP non ammesso');
     }
     final partita = await partitaRepository.findById(partitaId);
-    if (partita == null) return 'partita_non_trovata';
-    if (partita.stato != StatoPartita.aperta &&
-        partita.stato != StatoPartita.completa) {
-      return 'partita_non_aperta';
-    }
+    if (partita == null) return _creaEsito('partita_non_trovata');
 
     final esistente = await findByGiocatoreEPartita(giocatoreId, partitaId);
     final confermati = (await findByPartita(partitaId))
         .where((p) => p.rispostaStato == RispostaStato.confermata)
         .length;
+    if (partita.stato != StatoPartita.aperta &&
+        partita.stato != StatoPartita.completa) {
+      return _creaEsito(
+        'partita_non_aperta',
+        postiRimasti: max(0, partita.numPartecipantiRichiesti - confermati),
+        statoPartita: partita.stato,
+      );
+    }
 
     if (risposta == 'ritiro') {
       var rimasti = confermati;
@@ -190,16 +195,32 @@ class InMemoryPartecipazioneRepository implements PartecipazioneRepository {
         await partitaRepository.updateStato(partitaId, StatoPartita.aperta);
       }
       _emit(partitaId);
-      return 'ritirata';
+      return _creaEsito(
+        'ritirata',
+        postiRimasti: max(0, partita.numPartecipantiRichiesti - rimasti),
+        statoPartita:
+            partita.stato == StatoPartita.completa &&
+                rimasti < partita.numPartecipantiRichiesti
+            ? StatoPartita.aperta
+            : partita.stato,
+      );
     }
 
     if (esistente != null &&
         esistente.rispostaStato == RispostaStato.confermata) {
-      return 'gia_confermata';
+      return _creaEsito(
+        'gia_confermata',
+        postiRimasti: max(0, partita.numPartecipantiRichiesti - confermati),
+        statoPartita: partita.stato,
+      );
     }
     if (confermati >= partita.numPartecipantiRichiesti ||
         partita.stato == StatoPartita.completa) {
-      return 'partita_al_completo';
+      return _creaEsito(
+        'partita_al_completo',
+        postiRimasti: 0,
+        statoPartita: StatoPartita.completa,
+      );
     }
 
     _put(
@@ -215,12 +236,26 @@ class InMemoryPartecipazioneRepository implements PartecipazioneRepository {
               assistPartita: 0,
             ),
     );
-    if (confermati + 1 >= partita.numPartecipantiRichiesti) {
+    final statoPartita = confermati + 1 >= partita.numPartecipantiRichiesti
+        ? StatoPartita.completa
+        : StatoPartita.aperta;
+    if (statoPartita == StatoPartita.completa) {
       await partitaRepository.updateStato(partitaId, StatoPartita.completa);
     }
     _emit(partitaId);
-    return 'confermata';
+    return _creaEsito(
+      'confermata',
+      postiRimasti: max(0, partita.numPartecipantiRichiesti - confermati - 1),
+      statoPartita: statoPartita,
+    );
   }
+
+  /// Crea un esito RSVP con i valori calcolati dalla simulazione in memoria.
+  EsitoRsvp _creaEsito(
+    String esito, {
+    int? postiRimasti,
+    String? statoPartita,
+  }) => (esito: esito, postiRimasti: postiRimasti, statoPartita: statoPartita);
 
   /// Copia una Partecipazione cambiando risposta e data della risposta.
   Partecipazione _conRisposta(Partecipazione p, String rispostaStato) {

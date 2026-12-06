@@ -51,8 +51,10 @@ class _FormPlayerCardState extends State<FormPlayerCard> {
   ];
   static const List<String> _piedi = ['Destro', 'Sinistro', 'Ambidestro'];
 
-  String _ruoloPreferito = 'Centrocampista';
-  String _piedeDominante = 'Destro';
+  // Nessuna scelta preimpostata: l'utente deve indicare sia il ruolo sia il
+  // piede dominante prima di poter salvare la Player Card (TC_1.2_8/9).
+  String? _ruoloPreferito;
+  String? _piedeDominante;
   bool _caricamento = false;
   String? _errore;
   String? _accountId;
@@ -73,6 +75,10 @@ class _FormPlayerCardState extends State<FormPlayerCard> {
       unawaited(_caricaAccount());
     }
   }
+
+  /// Vera solo quando ruolo in campo e piede dominante sono entrambi scelti.
+  bool get _selezioneCompleta =>
+      _ruoloPreferito != null && _piedeDominante != null;
 
   bool get _datiAccountMancanti =>
       _accountId == null || _nome == null || _cognome == null || _eta == null;
@@ -114,8 +120,15 @@ class _FormPlayerCardState extends State<FormPlayerCard> {
   /// Salva le scelte tramite il Control e apre la Dashboard solo se completate.
   Future<void> _salva() async {
     final String? accountId = _accountId;
+    final String? ruolo = _ruoloPreferito;
+    final String? piede = _piedeDominante;
     if (accountId == null) {
       _mostraErrore(AppException.unexpected().message);
+      return;
+    }
+    // Il pulsante e' disattivato se manca una scelta; la guardia evita di
+    // passare al Control valori nulli.
+    if (ruolo == null || piede == null) {
       return;
     }
     final RegistrazioneControl? control = widget.control;
@@ -131,8 +144,8 @@ class _FormPlayerCardState extends State<FormPlayerCard> {
     try {
       await control.salvaPlayerCard(
         accountId,
-        ruoloPreferitoInCampo: _ruoloPreferito,
-        piedeDominante: _piedeDominante,
+        ruoloPreferitoInCampo: ruolo,
+        piedeDominante: piede,
       );
       if (mounted) {
         context.go('/dashboard');
@@ -203,10 +216,7 @@ class _FormPlayerCardState extends State<FormPlayerCard> {
                                   style: tema.textTheme.titleMedium,
                                 ),
                                 const SizedBox(height: 4),
-                                Text(
-                                  '$_ruoloPreferito · Piede '
-                                  '${_piedeDominante.toLowerCase()} · Livello 1',
-                                ),
+                                Text(_riepilogoScelte),
                               ],
                             ),
                           ),
@@ -274,7 +284,9 @@ class _FormPlayerCardState extends State<FormPlayerCard> {
                   if (_errore != null) _MessaggioErrore(messaggio: _errore!),
                   FilledButton(
                     key: const Key('form_player_card_salva'),
-                    onPressed: _caricamento ? null : _salva,
+                    onPressed: _caricamento || !_selezioneCompleta
+                        ? null
+                        : _salva,
                     child: _caricamento
                         ? const SizedBox.square(
                             dimension: 22,
@@ -293,6 +305,17 @@ class _FormPlayerCardState extends State<FormPlayerCard> {
         ),
       ),
     );
+  }
+
+  /// Riga di riepilogo della card: invita a scegliere finche' manca ruolo o
+  /// piede, poi mostra le scelte fatte.
+  String get _riepilogoScelte {
+    final String? ruolo = _ruoloPreferito;
+    final String? piede = _piedeDominante;
+    if (ruolo == null || piede == null) {
+      return 'Scegli ruolo e piede · Livello 1';
+    }
+    return '$ruolo · Piede ${piede.toLowerCase()} · Livello 1';
   }
 
   String get _nomeGiocatore {

@@ -82,6 +82,26 @@ void main() {
     verifyNever(() => mockLegaRepository.createLega(any(), any()));
   });
 
+  // TC_2.1_1 (oracolo): il messaggio per il nome vuoto segnala i limiti da 1 a
+  // 30 caratteri (KCK-365).
+  test('tc_2_1_1_messaggio_nome_vuoto_indica_limiti_1_30', () async {
+    await expectLater(
+      control.creaLega(
+        nome: '',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<DatiLegaNonValidiException>().having(
+          (exception) => exception.message,
+          'message',
+          allOf(contains('tra 1 e 30'), contains('caratteri')),
+        ),
+      ),
+    );
+  });
+
   // TC_2.1_2: il nome Calcetto Giovedì Sera è già registrato.
   test('tc_2_1_2_nome_lega_gia_in_uso_blocca_creazione', () async {
     when(() => mockLegaRepository.existsByNome(any()))
@@ -99,6 +119,29 @@ void main() {
 
     verify(() => mockLegaRepository.existsByNome(any())).called(1);
     verifyNever(() => mockLegaRepository.createLega(any(), any()));
+  });
+
+  // TC_2.1_2 (oracolo): il messaggio invita a scegliere un nome univoco
+  // (KCK-374).
+  test('tc_2_1_2_messaggio_nome_in_uso_invita_nome_univoco', () async {
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => true);
+
+    await expectLater(
+      control.creaLega(
+        nome: 'Calcetto Giovedì Sera',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<NomeLegaGiaInUsoException>().having(
+          (exception) => exception.message,
+          'message',
+          contains('univoc'),
+        ),
+      ),
+    );
   });
 
   // TC_2.1_3: nessuna tipologia di match è stata selezionata.
@@ -267,6 +310,29 @@ void main() {
     verifyNever(() => mockLegaRepository.updateLega(any()));
   });
 
+  // TC_2.1_8 (oracolo): anche in modifica il messaggio per il nome vuoto
+  // segnala i limiti da 1 a 30 caratteri (KCK-365).
+  test('tc_2_1_8_messaggio_nome_nuovo_vuoto_indica_limiti_1_30', () async {
+    preparaModifica(amministratore: true);
+
+    await expectLater(
+      control.modificaDettagliLega(
+        idLega: idLega,
+        nome: '',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<DatiLegaNonValidiException>().having(
+          (exception) => exception.message,
+          'message',
+          allOf(contains('tra 1 e 30'), contains('caratteri')),
+        ),
+      ),
+    );
+  });
+
   // TC_2.1_9: il nuovo nome Calcetto Giovedì Sera appartiene già a un'altra lega.
   test('tc_2_1_9_nome_nuovo_gia_in_uso_blocca_modifica', () async {
     preparaModifica(amministratore: true);
@@ -285,6 +351,31 @@ void main() {
     );
 
     verifyNever(() => mockLegaRepository.updateLega(any()));
+  });
+
+  // TC_2.1_9 (oracolo): anche in modifica il messaggio invita a scegliere un
+  // nome univoco (KCK-374).
+  test('tc_2_1_9_messaggio_nome_in_uso_invita_nome_univoco', () async {
+    preparaModifica(amministratore: true);
+    when(() => mockLegaRepository.existsByNome(any()))
+        .thenAnswer((_) async => true);
+
+    await expectLater(
+      control.modificaDettagliLega(
+        idLega: idLega,
+        nome: 'Calcetto Giovedì Sera',
+        tipologiaMatch: TipologiaMatch.cinqueVsCinque,
+        privacy: PrivacyLega.privata,
+        idGiocatore: idGiocatore,
+      ),
+      throwsA(
+        isA<NomeLegaGiaInUsoException>().having(
+          (exception) => exception.message,
+          'message',
+          contains('univoc'),
+        ),
+      ),
+    );
   });
 
   // TC_2.1_10: l'amministratore salva un nome nuovo non ancora registrato.

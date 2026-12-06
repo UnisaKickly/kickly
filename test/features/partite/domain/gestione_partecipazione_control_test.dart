@@ -64,10 +64,20 @@ void main() {
     );
   });
 
-  /// Il server risponde a [risposta] con [esito].
-  void serverRisponde(String risposta, String esito) =>
-      when(() => partecipazioni.registraRisposta(_partitaId, risposta))
-          .thenAnswer((_) async => esito);
+  /// Il server risponde a [risposta] con [esito] e il relativo stato.
+  void serverRisponde(
+    String risposta,
+    String esito, {
+    int? postiRimasti,
+    String? statoPartita,
+  }) => when(() => partecipazioni.registraRisposta(_partitaId, risposta))
+      .thenAnswer(
+        (_) async => (
+          esito: esito,
+          postiRimasti: postiRimasti,
+          statoPartita: statoPartita,
+        ),
+      );
 
   /// Posti liberi mostrati con [confermate] presenze su 10 richieste.
   Future<int> postiLiberi(String stato, int confermate) {
@@ -82,7 +92,12 @@ void main() {
   // Esito atteso (TC_3.2_1): nessuna iscrizione duplicata, conteggio 6/10
   // (4 posti liberi), avviso.
   test('tc_3_2_1_presenza_gia_confermata_non_duplica', () async {
-    serverRisponde('conferma', 'gia_confermata');
+    serverRisponde(
+      'conferma',
+      'gia_confermata',
+      postiRimasti: 4,
+      statoPartita: StatoPartita.aperta,
+    );
 
     await control.confermaPresenza(_partitaId);
 
@@ -105,7 +120,12 @@ void main() {
   // Preparazione: partita Completa 10/10, il Giocatore preme «Ci sono».
   // Esito atteso (TC_3.2_3): "Partita al completo", nessuna iscrizione.
   test('tc_3_2_3_partita_completa_conferma_rifiutata', () async {
-    serverRisponde('conferma', 'partita_al_completo');
+    serverRisponde(
+      'conferma',
+      'partita_al_completo',
+      postiRimasti: 0,
+      statoPartita: StatoPartita.completa,
+    );
 
     await expectLater(
       control.confermaPresenza(_partitaId),
@@ -123,24 +143,38 @@ void main() {
   // Esito atteso (TC_3.2_4): RSVP registrato, 10/10 (0 posti liberi); il
   // passaggio a Completa lo fa il server (gestisci_rsvp).
   test('tc_3_2_4_ultima_conferma_registrata_partita_completa', () async {
-    serverRisponde('conferma', 'confermata');
+    serverRisponde(
+      'conferma',
+      'confermata',
+      postiRimasti: 0,
+      statoPartita: StatoPartita.completa,
+    );
 
-    await control.confermaPresenza(_partitaId);
+    final esito = await control.confermaPresenza(_partitaId);
 
     verify(() => partecipazioni.registraRisposta(_partitaId, 'conferma'))
         .called(1);
+    expect(esito.postiRimasti, 0);
+    expect(esito.statoPartita, StatoPartita.completa);
     expect(await postiLiberi(StatoPartita.completa, 10), 0);
   });
 
   // Preparazione: partita Aperta 7/10, presenza gia' confermata dal Giocatore.
   // Esito atteso (TC_3.2_5): partecipazione rimossa, 6/10 (4 posti liberi).
   test('tc_3_2_5_ritiro_presenza_libera_un_posto', () async {
-    serverRisponde('ritiro', 'ritirata');
+    serverRisponde(
+      'ritiro',
+      'ritirata',
+      postiRimasti: 4,
+      statoPartita: StatoPartita.aperta,
+    );
 
-    await control.ritiraPresenza(_partitaId);
+    final esito = await control.ritiraPresenza(_partitaId);
 
     verify(() => partecipazioni.registraRisposta(_partitaId, 'ritiro'))
         .called(1);
+    expect(esito.postiRimasti, 4);
+    expect(esito.statoPartita, StatoPartita.aperta);
     expect(await postiLiberi(StatoPartita.aperta, 6), 4);
   });
 
@@ -148,12 +182,19 @@ void main() {
   // Esito atteso (TC_3.2_6): ritiro registrato, 9/10 (1 posto libero); il
   // ritorno ad Aperta lo fa il server (gestisci_rsvp).
   test('tc_3_2_6_ritiro_da_partita_completa_riapre_un_posto', () async {
-    serverRisponde('ritiro', 'ritirata');
+    serverRisponde(
+      'ritiro',
+      'ritirata',
+      postiRimasti: 1,
+      statoPartita: StatoPartita.aperta,
+    );
 
-    await control.ritiraPresenza(_partitaId);
+    final esito = await control.ritiraPresenza(_partitaId);
 
     verify(() => partecipazioni.registraRisposta(_partitaId, 'ritiro'))
         .called(1);
+    expect(esito.postiRimasti, 1);
+    expect(esito.statoPartita, StatoPartita.aperta);
     expect(await postiLiberi(StatoPartita.aperta, 9), 1);
   });
 }

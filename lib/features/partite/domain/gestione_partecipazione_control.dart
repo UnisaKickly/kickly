@@ -12,6 +12,8 @@
 // Il Control non decide se c'e' posto: lo decide solo il server, che serializza
 // le richieste sulla partita (DG3, RNF_A_2). Qui si traducono gli esiti in
 // eccezioni con il messaggio per l'utente.
+import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:math';
 
 import '../../../core/errors/app_exception.dart';
@@ -67,14 +69,14 @@ class GestionePartecipazioneControl {
   ///
   /// Se la presenza era gia' confermata non succede nulla (TF_PAR_08): la
   /// Partecipazione e' univoca e il server non ne crea una seconda.
-  Future<void> confermaPresenza(String partitaId) {
+  Future<EsitoRsvp> confermaPresenza(String partitaId) {
     return _inviaRisposta(partitaId, 'conferma');
   }
 
   /// Ritira la presenza del Giocatore autenticato e libera il suo posto.
   ///
   /// Se la partita era "Completa" il server la riporta ad "Aperta" (TF_PAR_09).
-  Future<void> ritiraPresenza(String partitaId) {
+  Future<EsitoRsvp> ritiraPresenza(String partitaId) {
     return _inviaRisposta(partitaId, 'ritiro');
   }
 
@@ -95,33 +97,106 @@ class GestionePartecipazioneControl {
   ///
   /// A ogni aggiornamento delle partecipazioni emette
   /// `numPartecipantiRichiesti - confermate`, mai sotto 0. Il numero richiesto
-  /// si legge una volta: non cambia mentre la partita accetta RSVP.
-  Stream<int> osservaPostiDisponibili(String partitaId) async* {
-    final partita = await partitaRepository.findById(partitaId);
-    if (partita == null) {
-      throw PartitaNonTrovataException();
+  /// si legge una volta: non cambia mentre la partita accetta RSVP. La
+  /// cancellazione interrompe le letture pendenti e impedisce errori tardivi
+  /// su uno stream che non ha piu' listener.
+  Stream<int> osservaPostiDisponibili(String partitaId) {
+    // Il Control gestisce la sottoscrizione interna per interromperla insieme
+    // alla schermata che ascolta i posti disponibili.
+    late StreamController<int> controller;
+    StreamSubscription<List<Partecipazione>>? sottoscrizione;
+    bool cancellato = false;
+
+    /// Avvia le letture solo se il listener e' ancora attivo.
+    Future<void> avviaOsservazione() async {
+      try {
+        final partita = await partitaRepository.findById(partitaId);
+        if (cancellato || controller.isClosed) return;
+        if (partita == null) {
+          controller.addError(PartitaNonTrovataException(), StackTrace.current);
+          await controller.close();
+          return;
+        }
+
+        final streamPartecipazioni = partecipazioneRepository
+            .osservaPartecipazioni(partitaId);
+        if (cancellato || controller.isClosed) return;
+        sottoscrizione = streamPartecipazioni.listen(
+          (partecipazioni) {
+            if (cancellato || controller.isClosed) return;
+            try {
+              final confermate = partecipazioni
+                  .where((p) => p.rispostaStato == RispostaStato.confermata)
+                  .length;
+              controller.add(
+                max(0, partita.numPartecipantiRichiesti - confermate),
+              );
+            } catch (errore, stackTrace) {
+              if (!cancellato && !controller.isClosed) {
+                controller.addError(errore, stackTrace);
+              }
+            }
+          },
+          onError: (Object errore, StackTrace stackTrace) {
+            if (cancellato || controller.isClosed) return;
+            controller.addError(errore, stackTrace);
+          },
+          onDone: () {
+            if (!cancellato && !controller.isClosed) {
+              unawaited(controller.close());
+            }
+          },
+        );
+      } catch (errore, stackTrace) {
+        if (cancellato || controller.isClosed) return;
+        controller.addError(errore, stackTrace);
+        await controller.close();
+      }
     }
-    await for (final partecipazioni
-        in partecipazioneRepository.osservaPartecipazioni(partitaId)) {
-      final confermate = partecipazioni
-          .where((p) => p.rispostaStato == RispostaStato.confermata)
-          .length;
-      yield max(0, partita.numPartecipantiRichiesti - confermate);
-    }
+
+    controller = StreamController<int>(
+      onListen: () => unawaited(avviaOsservazione()),
+      onCancel: () async {
+        // Impedisce emissioni tardive prima di attendere la cancellazione
+        // della lettura Realtime sottostante.
+        cancellato = true;
+        try {
+          await sottoscrizione?.cancel();
+        } catch (errore, stackTrace) {
+          // La chiusura non deve propagare errori asincroni dopo lo smontaggio.
+          developer.log(
+            "Errore durante la cancellazione dell'osservazione RSVP.",
+            name: 'GestionePartecipazioneControl',
+            error: errore,
+            stackTrace: stackTrace,
+          );
+        } finally {
+          // Non si attende close(): dentro onCancel il suo future dipende
+          // da onCancel stesso e bloccherebbe lo smontaggio della schermata.
+          if (!controller.isClosed) {
+            unawaited(controller.close());
+          }
+        }
+      },
+    );
+    return controller.stream;
   }
 
   /// Invia la risposta al server e trasforma gli esiti di rifiuto in eccezioni.
   ///
   /// Gli errori tecnici (rete, permessi) arrivano gia' come AppException dal
   /// repository e passano invariati alla GUI.
-  Future<void> _inviaRisposta(String partitaId, String risposta) async {
+  Future<EsitoRsvp> _inviaRisposta(String partitaId, String risposta) async {
     final esito = await partecipazioneRepository.registraRisposta(
       partitaId,
       risposta,
     );
-    switch (esito) {
+    switch (esito.esito) {
       case 'confermata' || 'ritirata' || 'gia_confermata':
-        return;
+        if (esito.postiRimasti == null || esito.statoPartita == null) {
+          throw AppException.unexpected(originalError: esito);
+        }
+        return esito;
       case 'partita_al_completo':
         throw PartitaAlCompletoException();
       case 'partita_non_aperta':

@@ -27,6 +27,16 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Patrol (KCK-309): runner dei test end-to-end e pulizia dei dati
+        // dell'app tra un test e l'altro, cosi' ogni test parte da zero.
+        testInstrumentationRunner = "pl.leancode.patrol.PatrolJUnitRunner"
+        testInstrumentationRunnerArguments["clearPackageData"] = "true"
+    }
+
+    // Patrol (KCK-309): l'orchestrator esegue ogni test in un processo
+    // separato, necessario perche' clearPackageData abbia effetto.
+    testOptions {
+        execution = "ANDROIDX_TEST_ORCHESTRATOR"
     }
 
     buildTypes {
@@ -46,4 +56,10 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Patrol (KCK-309): orchestrator dei test strumentati (versione dalla
+    // documentazione di Patrol, sezione "Android setup").
+    androidTestUtil("androidx.test:orchestrator:1.5.1")
 }

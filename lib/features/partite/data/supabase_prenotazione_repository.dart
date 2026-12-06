@@ -76,26 +76,61 @@ class SupabasePrenotazioneRepository implements PrenotazioneRepository {
   }
 
   @override
-  /// La ricerca sara' delegata alla RPC `get_slot_occupati` nella PR successiva.
+  /// Legge gli slot attivi sovrapposti a `[inizio, fine)` con la RPC
+  /// `get_slot_occupati` (SECURITY DEFINER: restituisce solo intervallo e
+  /// stato, senza aprire la lettura delle prenotazioni altrui) e restituisce
+  /// i soli intervalli.
   Future<List<String>> findSlotOccupati(
     String campoId,
     DateTime inizio,
     DateTime fine,
   ) {
-    throw UnimplementedError(
-      'Da implementare con RPC get_slot_occupati / crea_partita nella PR successiva',
-    );
+    return _execute(() async {
+      final righe = await _client.rpc<List<dynamic>>(
+        'get_slot_occupati',
+        params: {
+          'p_campo_id': campoId,
+          'p_inizio': inizio.toUtc().toIso8601String(),
+          'p_fine': fine.toUtc().toIso8601String(),
+        },
+      );
+      return [
+        for (final riga in righe)
+          (riga as Map<String, dynamic>)['intervallo'] as String,
+      ];
+    });
   }
 
   @override
-  /// La creazione atomica sara' delegata alla RPC `crea_partita` nella PR successiva.
+  /// Crea partita e prenotazione con la RPC `crea_partita`, in un'unica
+  /// transazione. Uno slot gia' preso torna come `AppException` con codice
+  /// `23P01` (vincolo di esclusione), che PrenotazioneControl traduce in
+  /// "slot non disponibile".
   Future<({Partita partita, Prenotazione prenotazione})> creaPartitaConSlot(
     Partita partita,
     Prenotazione prenotazione,
   ) {
-    throw UnimplementedError(
-      'Da implementare con RPC get_slot_occupati / crea_partita nella PR successiva',
-    );
+    return _execute(() async {
+      final esito = await _client.rpc<Map<String, dynamic>>(
+        'crea_partita',
+        params: {
+          'p_giocatore_id': partita.giocatoreId,
+          'p_lega_id': partita.legaId,
+          'p_data_ora': partita.dataOra.toUtc().toIso8601String(),
+          'p_tipologia': partita.tipologia,
+          'p_privacy': partita.privacy,
+          'p_num_partecipanti_richiesti': partita.numPartecipantiRichiesti,
+          'p_campo_id': prenotazione.campoId,
+          'p_intervallo': prenotazione.intervallo,
+        },
+      );
+      return (
+        partita: Partita.fromJson(esito['partita'] as Map<String, dynamic>),
+        prenotazione: Prenotazione.fromJson(
+          esito['prenotazione'] as Map<String, dynamic>,
+        ),
+      );
+    });
   }
 
   @override

@@ -69,6 +69,31 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
   String? _erroreGenerale;
   SlotNonDisponibileException? _erroreSlot;
 
+  /// Orari liberi del campo e del giorno scelti (UC_PAR_1 passo 2: il form
+  /// "mostra disponibilita'"); null finche' non c'e' un campo.
+  Future<List<DateTime>>? _slotLiberi;
+
+  /// Giorno a cui si riferiscono gli orari liberi mostrati: quello scelto,
+  /// oppure oggi finche' l'utente non ne sceglie uno.
+  DateTime get _giornoDisponibilita {
+    final DateTime? scelto = _giorno;
+    if (scelto != null) return scelto;
+    final DateTime adesso = DateTime.now();
+    return DateTime(adesso.year, adesso.month, adesso.day);
+  }
+
+  /// Rilegge dal Control gli orari liberi del campo e del giorno correnti.
+  /// Va chiamato quando cambiano campo o giorno e dopo uno slot occupato.
+  void _aggiornaSlotLiberi() {
+    final Campo? campo = _campo;
+    _slotLiberi = campo == null
+        ? null
+        : widget.gestionePartitaControl.visualizzaSlotLiberi(
+            campo.id,
+            _giornoDisponibilita,
+          );
+  }
+
   /// Combina giorno e orario solo quando entrambi sono stati scelti.
   DateTime? get _dataOra {
     final DateTime? giorno = _giorno;
@@ -138,7 +163,10 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     } on ParametriPartitaNonValidiException catch (errore) {
       _mostraErrore(() => _assegnaErroreCampo(errore.campo, errore.message));
     } on SlotNonDisponibileException catch (errore) {
-      _mostraErrore(() => _erroreSlot = errore);
+      _mostraErrore(() {
+        _erroreSlot = errore;
+        _aggiornaSlotLiberi();
+      });
     } on AppException catch (errore) {
       _mostraErrore(() => _erroreGenerale = errore.message);
     } finally {
@@ -196,6 +224,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     setState(() {
       _giorno = DateTime(scelto.year, scelto.month, scelto.day);
       _pulisciErroriCampo();
+      _aggiornaSlotLiberi();
     });
   }
 
@@ -270,6 +299,12 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
         '${mesi[giorno.month - 1]}';
   }
 
+  /// Orario a 24 ore ("15:00"): il formato italiano, uguale in tutta l'app e
+  /// indipendente dalla lingua del dispositivo.
+  String _hhmm(TimeOfDay ora) =>
+      '${ora.hour.toString().padLeft(2, '0')}:'
+      '${ora.minute.toString().padLeft(2, '0')}';
+
   /// Formatta gli importi in euro secondo la notazione italiana.
   String _formattaEuro(double importo) {
     return '€ ${importo.toStringAsFixed(2).replaceAll('.', ',')}';
@@ -315,6 +350,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                   _etichetta('CENTRO SPORTIVO', testo),
                   _selezioneCampo(),
                   if (_erroreCampo != null) _testoErrore(_erroreCampo!),
+                  if (_campo != null) _orariLiberi(testo),
                   const SizedBox(height: 16),
                   _etichetta('PARTECIPANTI RICHIESTI', testo),
                   _selezionePartecipanti(),
@@ -442,6 +478,17 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                 : (bool selezionata) {
                     setState(() {
                       _tipologia = selezionata ? tipologia : null;
+                      if (selezionata) {
+                        // Il numero passa al minimo della tipologia (D7: 2n,
+                        // es. 14 per il 7vs7): altrimenti resterebbe 10 e il
+                        // form darebbe subito errore. Con "-" e "+" si puo'
+                        // poi aggiustare.
+                        _numPartecipantiRichiesti =
+                            widget.gestionePartitaControl.numMinimoPartecipanti(
+                              tipologia,
+                            ) ??
+                            _numPartecipantiRichiesti;
+                      }
                       _pulisciErroriCampo();
                     });
                   },
@@ -501,7 +548,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
               ),
             ),
             child: Text(
-              _ora?.format(context) ?? 'Seleziona ora',
+              _ora == null ? 'Seleziona ora' : _hhmm(_ora!),
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -540,6 +587,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                   setState(() {
                     _campo = campo;
                     _pulisciErroriCampo();
+                    _aggiornaSlotLiberi();
                   });
                 },
         ),
@@ -607,17 +655,32 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     );
   }
 
-  /// Imposta la privacy pubblica o privata tramite la checkbox del mock-up.
+  /// Imposta la privacy tramite la checkbox "Partita privata" del mock-up
+  /// UI_PAR_2. L'etichetta resta sempre la stessa (cambia solo la spiegazione
+  /// sotto), cosi' non si scambia il nome della scelta con il suo stato.
+  ///
+  /// Una partita di lega e' sempre privata (visibile ai soli membri): il
+  /// database vieta "pubblica" con una lega (D24), quindi la casella resta
+  /// spuntata e non modificabile.
   Widget _selezionePrivacy(TextTheme testo) {
-    final bool privata = _privacy == PrivacyPartita.privata;
+    final bool inLega = widget.legaId != null;
+    final bool privata = inLega || _privacy == PrivacyPartita.privata;
+    final String spiegazione = inLega
+        ? 'Le partite di una lega sono visibili solo ai suoi membri.'
+        : privata
+        ? 'Accesso consentito solo su invito diretto. '
+              'I posti liberi non compaiono nella bacheca pubblica.'
+        : 'Visibile a tutti nella bacheca pubblica: chiunque puo\' '
+              'unirsi finche\' ci sono posti.';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Checkbox(
+          key: const Key('form_creazione_partita_privata'),
           value: privata,
           activeColor: ColoriKickly.accento,
           checkColor: Colors.black,
-          onChanged: _caricamento
+          onChanged: _caricamento || inLega
               ? null
               : (bool? selezionata) {
                   setState(() {
@@ -634,25 +697,303 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  privata ? 'Partita privata' : 'Partita pubblica',
+                  'Partita privata',
                   style: testo.titleSmall?.copyWith(
                     color: ColoriKickly.testo,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  privata
-                      ? 'Accesso consentito solo su invito diretto. '
-                            'I posti liberi non compaiono nella bacheca pubblica.'
-                      : 'La partita sarà visibile nella bacheca pubblica.',
-                  style: testo.bodySmall,
-                ),
+                Text(spiegazione, style: testo.bodySmall),
               ],
             ),
           ),
         ),
       ],
+    );
+  }
+
+  /// Numero di giorni proposti nella striscia della disponibilita'.
+  static const int _giorniProposti = 14;
+
+  /// Abbreviazioni dei giorni (lun = 1) e dei mesi per la striscia.
+  static const List<String> _nomiGiorni = [
+    'LUN',
+    'MAR',
+    'MER',
+    'GIO',
+    'VEN',
+    'SAB',
+    'DOM',
+  ];
+  static const List<String> _nomiMesi = [
+    'gen',
+    'feb',
+    'mar',
+    'apr',
+    'mag',
+    'giu',
+    'lug',
+    'ago',
+    'set',
+    'ott',
+    'nov',
+    'dic',
+  ];
+
+  /// Mostra la disponibilita' del campo scelto come un calendario: una
+  /// striscia di giorni da scorrere e, sotto, gli orari liberi del giorno
+  /// raggruppati in mattina, pomeriggio e sera. Toccando un giorno o un orario
+  /// si imposta la data di inizio; per un giorno piu' lontano resta il
+  /// selettore "GIORNO". Gli orari occupati o fuori dagli orari del campo non
+  /// compaiono; la verifica definitiva resta quella di "Crea partita"
+  /// (UC_PAR_1 passo 2).
+  Widget _orariLiberi(TextTheme testo) {
+    final DateTime giorno = _giornoDisponibilita;
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        key: const Key('form_creazione_partita_orari_liberi'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _etichetta('DISPONIBILITÀ DEL CAMPO', testo),
+          _stricciaGiorni(),
+          const SizedBox(height: 12),
+          _etichetta(
+            'ORARI LIBERI · ${_formattaGiorno(giorno).toUpperCase()}',
+            testo,
+          ),
+          FutureBuilder<List<DateTime>>(
+            key: ValueKey('${_campo!.id}|$giorno'),
+            future: _slotLiberi,
+            builder: (BuildContext context, AsyncSnapshot<List<DateTime>> snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                );
+              }
+              if (snap.hasError) {
+                final Object errore = snap.error!;
+                return Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        errore is AppException
+                            ? errore.message
+                            : AppException.unexpected().message,
+                        style: const TextStyle(color: ColoriKickly.errore),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(_aggiornaSlotLiberi),
+                      child: const Text('Riprova'),
+                    ),
+                  ],
+                );
+              }
+              final List<DateTime> orari = snap.data ?? const <DateTime>[];
+              if (orari.isEmpty) {
+                return Text(
+                  'Nessun orario libero in questo giorno per il campo scelto. '
+                  'Prova un altro giorno o un altro campo.',
+                  key: const Key('form_creazione_partita_nessun_orario'),
+                  style: testo.bodySmall?.copyWith(
+                    color: ColoriKickly.testoSecondario,
+                  ),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _fasciaOraria(
+                    'MATTINA',
+                    orari.where((DateTime o) => o.hour < 12).toList(),
+                  ),
+                  _fasciaOraria(
+                    'POMERIGGIO',
+                    orari
+                        .where((DateTime o) => o.hour >= 12 && o.hour < 18)
+                        .toList(),
+                  ),
+                  _fasciaOraria(
+                    'SERA',
+                    orari.where((DateTime o) => o.hour >= 18).toList(),
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Striscia orizzontale dei prossimi giorni, in stile calendario: ogni
+  /// giorno e' una cella con giorno della settimana, numero e mese.
+  Widget _stricciaGiorni() {
+    final DateTime adesso = DateTime.now();
+    final DateTime oggi = DateTime(adesso.year, adesso.month, adesso.day);
+    return SizedBox(
+      height: 76,
+      child: ListView.separated(
+        key: const Key('form_creazione_partita_striscia_giorni'),
+        scrollDirection: Axis.horizontal,
+        itemCount: _giorniProposti,
+        separatorBuilder: (BuildContext _, int indice) =>
+            const SizedBox(width: 8),
+        itemBuilder: (BuildContext context, int indice) {
+          // `DateTime(y, m, d + n)` salta correttamente i cambi di mese e
+          // dell'ora legale, a differenza di `add(Duration(days: n))`.
+          final DateTime giorno = DateTime(
+            oggi.year,
+            oggi.month,
+            oggi.day + indice,
+          );
+          final bool scelto =
+              _giorno != null &&
+              _giorno!.year == giorno.year &&
+              _giorno!.month == giorno.month &&
+              _giorno!.day == giorno.day;
+          final Color testoCella = scelto ? Colors.black : ColoriKickly.testo;
+          return Material(
+            color: scelto ? ColoriKickly.accento : ColoriKickly.card,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: scelto
+                    ? ColoriKickly.accento
+                    : indice == 0
+                    ? ColoriKickly.accento.withValues(alpha: 0.6)
+                    : ColoriKickly.bordo,
+              ),
+            ),
+            child: InkWell(
+              key: Key(
+                'form_creazione_partita_giorno_'
+                '${giorno.year}-${giorno.month}-${giorno.day}',
+              ),
+              borderRadius: BorderRadius.circular(12),
+              onTap: _caricamento
+                  ? null
+                  : () => setState(() {
+                      _giorno = giorno;
+                      _pulisciErroriCampo();
+                      _aggiornaSlotLiberi();
+                    }),
+              child: SizedBox(
+                width: 56,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      indice == 0 ? 'OGGI' : _nomiGiorni[giorno.weekday - 1],
+                      style: TextStyle(
+                        color: testoCella,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                    Text(
+                      '${giorno.day}',
+                      style: TextStyle(
+                        color: testoCella,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      _nomiMesi[giorno.month - 1],
+                      style: TextStyle(color: testoCella, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Gruppo di orari liberi (mattina, pomeriggio o sera) in una griglia di
+  /// quattro colonne; non mostra nulla se il gruppo e' vuoto.
+  Widget _fasciaOraria(String titolo, List<DateTime> orari) {
+    if (orari.isEmpty) return const SizedBox.shrink();
+    const int colonne = 4;
+    const double spazio = 8;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            titolo,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: ColoriKickly.testoSecondario,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 6),
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints vincoli) {
+              final double larghezza =
+                  (vincoli.maxWidth - spazio * (colonne - 1)) / colonne;
+              return Wrap(
+                spacing: spazio,
+                runSpacing: spazio,
+                children: [
+                  for (final DateTime orario in orari)
+                    SizedBox(
+                      width: larghezza,
+                      height: 40,
+                      child: _cellaOrario(orario),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Cella di un orario libero: evidenziata se e' quello scelto.
+  Widget _cellaOrario(DateTime orario) {
+    final TimeOfDay ora = TimeOfDay.fromDateTime(orario);
+    final bool scelto = _ora != null && _giorno != null && _ora == ora;
+    return Material(
+      color: scelto ? ColoriKickly.accento : ColoriKickly.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: scelto ? ColoriKickly.accento : ColoriKickly.bordo,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: _caricamento
+            ? null
+            : () => setState(() {
+                _giorno = DateTime(orario.year, orario.month, orario.day);
+                _ora = ora;
+                _pulisciErroriCampo();
+              }),
+        child: Center(
+          child: Text(
+            _hhmm(ora),
+            style: TextStyle(
+              color: scelto ? Colors.black : ColoriKickly.testo,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -694,9 +1035,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                     onPressed: _caricamento
                         ? null
                         : () => _usaAlternativa(alternativa),
-                    child: Text(
-                      TimeOfDay.fromDateTime(alternativa).format(context),
-                    ),
+                    child: Text(_hhmm(TimeOfDay.fromDateTime(alternativa))),
                   ),
               ],
             ),
