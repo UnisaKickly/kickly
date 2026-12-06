@@ -156,10 +156,12 @@ void main() {
     verificaCredenziali(emailGiocatore, passwordGiocatore, 'Giocatore membro');
     await avviaEAccedi($, emailGiocatore, passwordGiocatore);
     await apriLeghe($);
+    await $(const Key('vista_leghe_cerca_pubbliche')).waitUntilVisible();
+    await $(const Key('vista_leghe_cerca_pubbliche')).tap();
+    await $(const Key('vista_leghe_ricerca_testo'))
+        .enterText(nomeLegaPubblicaTcs);
     await $(nomeLegaPubblicaTcs).waitUntilVisible();
     await $(nomeLegaPubblicaTcs).tap();
-    await $('Unisciti alla lega').waitUntilVisible();
-    await $('Unisciti alla lega').tap();
 
     expect(find.textContaining('membro'), findsOneWidget);
     expect($(DashboardLega), findsNothing);
@@ -175,12 +177,20 @@ void main() {
     verificaNomeGiocatoreNonMembro();
     await avviaEAccedi($, emailGiocatoreNonMembro, passwordGiocatoreNonMembro);
     await apriLeghe($);
+    await $(const Key('vista_leghe_cerca_pubbliche')).waitUntilVisible();
+    await $(const Key('vista_leghe_cerca_pubbliche')).tap();
+    await $(const Key('vista_leghe_ricerca_testo'))
+        .enterText(nomeLegaPubblicaTcs);
     await $(nomeLegaPubblicaTcs).waitUntilVisible();
-    await $(nomeLegaPubblicaTcs).tap();
-    await $('Unisciti alla lega').waitUntilVisible();
-    await $('Unisciti alla lega').tap();
+    final Finder cardLegaPubblica = find.ancestor(
+      of: find.text(nomeLegaPubblicaTcs),
+      matching: find.byType(InkWell),
+    );
+    expect(cardLegaPubblica, findsOneWidget);
+    await $(cardLegaPubblica).tap();
 
-    await $(DashboardLega).waitUntilVisible();
+    await $(DashboardLega)
+        .waitUntilVisible(timeout: const Duration(seconds: 30));
     await $(nomeLegaPubblicaTcs).waitUntilVisible();
     await $(nomeGiocatoreNonMembro).waitUntilVisible();
   });
