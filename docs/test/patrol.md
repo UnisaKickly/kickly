@@ -208,9 +208,10 @@ I test in `patrol_test/pagamenti/` girano sul Supabase locale con la funzione
 `pagamenti` in esecuzione e la **sandbox Stripe in modalita' test**. Oltre al
 backend locale della sezione precedente servono:
 
-1. La funzione, con un file di variabili fuori dalla repo (nomi nel
-   `README.md` della funzione: `STRIPE_SECRET_KEY` con chiave `sk_test_`,
-   `STRIPE_WEBHOOK_SECRET` con un valore a scelta, gli URL di ritorno):
+1. La funzione, con un file di variabili fuori dalla repo: `STRIPE_SECRET_KEY`
+   (chiave `sk_test_`) e gli URL di ritorno sono nel `README.md` della
+   funzione; `STRIPE_WEBHOOK_SECRET` (un valore a scelta, uguale a quello del
+   config dei test) lo legge `index.ts`:
 
    ```bash
    npx supabase@3.2.0 functions serve pagamenti --env-file <file-env>

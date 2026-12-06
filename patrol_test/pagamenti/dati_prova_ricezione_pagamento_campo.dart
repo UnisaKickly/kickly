@@ -1,6 +1,8 @@
 // Dati di prova, seed e passi comuni dei test di sistema della ricezione del
-// pagamento del campo (RF_PAG_2, TC_5.2_1, TC_5.2_2, TC_5.2_4 di
-// docs/test/C12_TCS.md §1.5.2), eseguiti con Patrol (KCK-338).
+// pagamento del campo (RF_PAG_2, TC_5.2_1, TC_5.2_2, TC_5.2_3, TC_5.2_4 di
+// docs/test/C12_TCS.md §1.5.2) e degli esiti di pagamento della quota
+// (RF_PAG_1, TC_5.1_5, TC_5.1_6, TC_5.1_7), eseguiti con Patrol (KCK-338,
+// KCK-337).
 //
 // Backend: Supabase LOCALE (decisione dei PM su KCK-338). Il seed usa la
 // chiave service_role, che sta SOLO nel config locale fuori dalla repo
@@ -457,6 +459,13 @@ class ScenarioRicezionePagamento {
   /// (FK ON DELETE SET NULL). Un errore non fa fallire il test: gli id sono
   /// unici, quindi i dati rimasti non rompono la ripetibilita'.
   Future<void> pulisci() async {
+    // I pagamenti creati dai test di KCK-337 (transazioni legate alle quote)
+    // altrimenti resterebbero con quota_id NULL dopo la cascata.
+    try {
+      await _client.from('transazione').delete().inFilter('quota_id', quoteId);
+    } on Object catch (errore) {
+      debugPrint('AVVISO pulizia KCK-337: transazioni non eliminate: $errore');
+    }
     for (final String id in _utentiCreati) {
       try {
         await _client.auth.admin.deleteUser(id);

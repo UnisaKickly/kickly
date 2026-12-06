@@ -19,8 +19,9 @@ import 'package:patrol/patrol.dart';
 
 import 'dati_prova_rimborso_quote.dart';
 
-/// Registra i due test eseguibili di RF_PAG_3 e mantiene espliciti i casi
-/// ERM1/ERM2 non eseguibili con le sole fixture del Supabase locale.
+/// Registra i due test eseguibili con le sole fixture del Supabase locale
+/// (TC_5.3_1 e TC_5.3_2): ERM1 sta in tc_5_3_3_rimborso_rifiutato_test.dart,
+/// ERM2 resta non eseguito.
 void main() {
   // TC_5.3_1: oltre il limite di annullamento il comando non è disponibile;
   // partita e prenotazione restano confermate e non parte alcun rimborso.

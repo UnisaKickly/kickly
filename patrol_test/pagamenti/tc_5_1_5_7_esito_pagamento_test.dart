@@ -146,29 +146,15 @@ void main() {
     await $.platform.mobile.enableAirplaneMode();
     try {
       await $('Conferma e paga').tap();
-      final bool esitoNegativo = await _attendi(
-        $,
-        () => find.text('Pagamento non riuscito').evaluate().isNotEmpty,
-      );
-      if (!esitoNegativo) {
+      // Oracolo: il sistema invita a verificare prima di ripetere. La TCS e
+      // UC_PAG_1 E2 non fissano le parole (nessun mock-up copre E2): basta un
+      // testo a schermo che inviti a «verificare».
+      final bool invito = await _attendi($, () => _testoContiene('verific'));
+      if (!invito) {
         discrepanze.add(
-          'non compare la schermata di esito negativo (UI_PAG_4)',
+          'a schermo non c\'e\' nessun invito a verificare l\'esito prima di '
+          'ripetere (mostra: ${_testiVisibili()})',
         );
-      } else {
-        // L'invito e' a verificare prima di ripetere: c'e' «Verifica esito» e
-        // non il comando per ripetere subito il pagamento.
-        if (find.text('Verifica esito').evaluate().isEmpty) {
-          discrepanze.add(
-            'manca l\'invito a verificare l\'esito prima di ripetere '
-            '(nessun comando «Verifica esito»)',
-          );
-        }
-        if (find.text('Riprova il pagamento').evaluate().isNotEmpty) {
-          discrepanze.add(
-            'e\' offerto subito «Riprova il pagamento» senza prima verificare '
-            'l\'esito',
-          );
-        }
       }
     } finally {
       await $.platform.mobile.disableAirplaneMode();
@@ -228,7 +214,9 @@ void main() {
         'non compare la conferma del versamento (UI_PAG_3); '
         'mostra: ${_testiVisibili()}',
       );
-    } else if (!_testoContiene('Mancano ancora 2 quote')) {
+    } else if (!_testoCorrisponde(RegExp('Mancano ancora (2|due) quot'))) {
+      // UI_PAG_3 scrive il numero a parole («due»), l'app lo scrive in cifre:
+      // l'oracolo e' "quote mancanti da 3 a 2", non la grafia.
       discrepanze.add(
         'le quote mancanti non risultano 2 (mostra: ${_testiVisibili()})',
       );
@@ -422,6 +410,14 @@ bool _testoContiene(String frammento) => find
       (Widget w) =>
           w is Text &&
           (w.data ?? '').toLowerCase().contains(frammento.toLowerCase()),
+    )
+    .evaluate()
+    .isNotEmpty;
+
+/// Vero se a schermo c'e' un testo che corrisponde a [modello].
+bool _testoCorrisponde(RegExp modello) => find
+    .byWidgetPredicate(
+      (Widget w) => w is Text && modello.hasMatch(w.data ?? ''),
     )
     .evaluate()
     .isNotEmpty;

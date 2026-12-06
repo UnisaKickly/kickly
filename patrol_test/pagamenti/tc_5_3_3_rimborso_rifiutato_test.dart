@@ -37,8 +37,12 @@ void main() {
         .invocaAnnullamentoPerScadenzaTc533();
 
     // Pre-condizioni dopo l'evento (non oracolo): il giro e' avvenuto, la
-    // partita e' stata annullata per scadenza e il rimborso e' stato
-    // tentato e non e' riuscito (altrimenti il test non proverebbe il rifiuto).
+    // partita e' stata annullata per scadenza e il server ha avuto almeno un
+    // errore nel rimborso. Con la sessione inesistente l'errore e' la lettura
+    // della sessione su Stripe (404): il rimborso non puo' partire. Il
+    // conteggio e' di tutto il giro (puo' includere partite di altre prove),
+    // quindi la prova che le NOSTRE quote non sono state rimborsate e'
+    // l'oracolo qui sotto, specifico della partita.
     expect(risposta['esito'], 'giro_completato');
     expect(
       await scenario.statoPartita(),
