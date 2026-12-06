@@ -563,6 +563,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DropdownButtonFormField<Campo>(
+          key: const Key('form_creazione_partita_campo'),
           initialValue: _campo,
           isExpanded: true,
           decoration: InputDecoration(

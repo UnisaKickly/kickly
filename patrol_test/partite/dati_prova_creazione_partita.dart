@@ -365,8 +365,8 @@ Future<void> selezionaCampoMilone(
   PatrolIntegrationTester $,
   ScenarioCreazionePartita scenario,
 ) async {
-  await $('Seleziona un campo').scrollTo().tap();
-  await $(find.textContaining(scenario.ubicazioneCampo)).tap();
+  await $(const Key('form_creazione_partita_campo')).scrollTo().tap();
+  await $(find.textContaining(scenario.ubicazioneCampo)).last.tap();
 }
 
 /// Toglie la spunta di «Partita privata»: la TCS usa Privacy "Pubblica", ma il
@@ -460,7 +460,6 @@ Future<void> selezionaOrarioLibero(
   PatrolIntegrationTester $,
   String orario,
 ) async {
-  await $(orario).waitUntilVisible();
   await $(orario).scrollTo().tap();
 }
 
