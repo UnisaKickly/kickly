@@ -2,11 +2,11 @@
 // Campo (RF_ACC_1), con AccountRepository mockato (mocktail), come prevede il
 // Test Plan (C12_TP sez. 6 e 11.1.1). Un test per ogni test case TC_1.1_*
 // di C12_TCS sez. 1.1.1: dati e oracoli vengono dalla TCS, non dal codice.
-// TC_1.1_8 (conferma del ruolo Gestore) non e' qui: vedi il ticket KCK-311.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kickly/core/errors/app_exception.dart';
 import 'package:kickly/features/utenza/domain/account.dart';
 import 'package:kickly/features/utenza/domain/account_repository.dart';
+import 'package:kickly/features/utenza/domain/gestore_campo.dart';
 import 'package:kickly/features/utenza/domain/registrazione_control.dart';
 import 'package:kickly/features/utenza/domain/validatore_password.dart';
 import 'package:mocktail/mocktail.dart';
@@ -34,6 +34,21 @@ Matcher _erroreSulCampo(String campo) => isA<AppException>().having(
 void main() {
   late _AccountRepositoryFinto repository;
   late RegistrazioneControl control;
+
+  setUpAll(() {
+    registerFallbackValue(
+      const GestoreCampo(
+        id: _idAccount,
+        nome: _nome,
+        cognome: _cognome,
+        email: _email,
+        eta: _eta,
+        statoAccount: StatoAccount.attivo,
+        statoOnboarding: StatoOnboarding.inCorso,
+        preferenzeNotifiche: '{}',
+      ),
+    );
+  });
 
   setUp(() {
     repository = _AccountRepositoryFinto();
@@ -158,6 +173,53 @@ void main() {
     expect(
       await control.passoOnboardingDaRiprendere(),
       PassoOnboarding.sceltaRuolo,
+    );
+  });
+
+  // Preparazione: account appena creato con i dati della TCS, ruolo non
+  // ancora scelto; in UI_3 l'utente seleziona «Gestore del campo» e preme
+  // «Conferma ruolo».
+  // Esito atteso (TC_1.1_8, UC_ACC_1 A1): il ruolo Gestore del Campo e'
+  // registrato in modo definitivo e l'onboarding e' chiuso (D11), quindi non
+  // c'e' alcun passo da riprendere e non serve la Player Card: si apre la
+  // configurazione della struttura (UI_GES_1).
+  test('tc_1_1_8_conferma_ruolo_gestore_chiude_onboarding', () async {
+    when(() => repository.salvaRuolo(any(), any())).thenAnswer((_) async {});
+    when(() => repository.findById(_idAccount)).thenAnswer(
+      (_) async => const Account(
+        id: _idAccount,
+        ruoloAccount: RuoloAccount.gestoreCampo,
+        nome: _nome,
+        cognome: _cognome,
+        email: _email,
+        eta: _eta,
+        statoAccount: StatoAccount.attivo,
+        statoOnboarding: StatoOnboarding.inCorso,
+        preferenzeNotifiche: '{}',
+      ),
+    );
+    when(() => repository.completaOnboardingGestore(any())).thenAnswer(
+      (Invocation invocazione) async =>
+          invocazione.positionalArguments.first as GestoreCampo,
+    );
+
+    final String id = await registra();
+    await control.confermaRuolo(id, ruolo: RuoloAccount.gestoreCampo);
+
+    verify(() => repository.salvaRuolo(_idAccount, RuoloAccount.gestoreCampo))
+        .called(1);
+    final GestoreCampo salvato =
+        verify(() => repository.completaOnboardingGestore(captureAny()))
+                .captured
+                .single
+            as GestoreCampo;
+    expect(salvato.id, _idAccount);
+    expect(salvato.ruoloAccount, RuoloAccount.gestoreCampo);
+    expect(salvato.statoOnboarding, StatoOnboarding.completato);
+    expect(salvato.idAccountPagamenti, isNull);
+    expect(
+      await control.passoOnboardingDaRiprendere(salvato),
+      PassoOnboarding.nessuno,
     );
   });
 }
