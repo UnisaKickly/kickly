@@ -51,7 +51,7 @@ void main() {
   test('tc_2_2_3_formato_codice_non_valido_blocca_adesione', () async {
     await expectLater(
       control.uniscitiConCodice(codiceInvito: '@@@', idGiocatore: idGiocatore),
-      throwsA(isA<CodiceInvitoNonValidoException>()),
+      throwsA(isA<CodiceInvitoFormatoNonValidoException>()),
     );
 
     verifyNever(() => legaRepository.findByCodiceInvito(any()));
