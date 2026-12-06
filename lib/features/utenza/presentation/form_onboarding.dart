@@ -144,12 +144,12 @@ class _FormOnboardingState extends State<FormOnboarding> {
     try {
       if (_ruoloScelto == RuoloAccount.gestoreCampo) {
         // Il Gestore non ha Player Card: l'onboarding si chiude subito e si
-        // passa alla configurazione della struttura (UC_ACC_1, A1).
+        // passa alla configurazione della struttura, UI_GES_1 (UC_ACC_1, A1).
         await control.confermaRuolo(accountId, ruolo: _ruoloScelto);
         if (!mounted) {
           return;
         }
-        context.go('/gestore');
+        context.go('/gestore/campi');
         return;
       }
       await control.confermaRuolo(accountId);
