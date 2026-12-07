@@ -11,7 +11,7 @@ dependencies:
     sdk: flutter
   flutter_riverpod: ^3.5.0
   flutter_secure_storage: ^11.2.0
-  go_router: ^18.1.4
+  go_router: ^18.1.5
   supabase_flutter: ^2.18.3
   url_launcher: ^6.3.3
 
