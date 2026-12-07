@@ -243,7 +243,7 @@ La quota individuale di partecipazione è sempre pari al **prezzo orario del cam
 $$\text{Quota per giocatore} = \frac{\text{Tariffa oraria del campo}}{\text{Numero di partecipanti}}$$
 
 * **Esempio pratico:** se il campo costa **60,00 €** all'ora e la partita è un **5vs5** da **10 giocatori**, la quota per ciascun giocatore è pari a **6,00 €** ($60{,}00 / 10 = 6{,}00\text{ €}$).
-* **Commissione Kickly (8%):** sul lato giocatore non viene aggiunto alcun sovrapprezzo alla quota. La commissione della piattaforma (**8%** sull'importo della prenotazione) viene trattenuta a carico del **Gestore del Campo**, che riceve quindi la tariffa al netto della commissione.
+* **Commissione Kickly (5%):** sul lato giocatore non viene aggiunto alcun sovrapprezzo alla quota. La commissione della piattaforma (**5%** sull'importo della prenotazione) viene trattenuta a carico del **Gestore del Campo**, che riceve quindi la tariffa al netto della commissione.
 
 ### 6.2 Versare la propria quota (Stripe in modalità test)
 
@@ -344,7 +344,7 @@ Quando accedi con un account registrato come **Gestore del Campo**, si apre la *
 2. **Monitoraggio prenotazioni e accrediti:** nella sezione **Tutte le prenotazioni e gli accrediti** puoi controllare:
    * gli importi **In attesa di accredito** (partite create o in fase di raccolta quote);
    * le prenotazioni **Confermate** (tutte le quote versate dai giocatori);
-   * per ciascuna prenotazione, il dettaglio **Netto per te**, ovvero la tariffa oraria del campo **al netto della commissione Kickly (8%)**, accreditata automaticamente al completamento dei pagamenti.
+   * per ciascuna prenotazione, il dettaglio **Netto per te**, ovvero la tariffa oraria del campo **al netto della commissione Kickly (5%)**, accreditata automaticamente al completamento dei pagamenti.
 
 
 ---
@@ -386,7 +386,7 @@ Puoi usare questo percorso end-to-end per verificare personalmente tutte le funz
    Sì, tramite browser web (Safari o Chrome) collegandoti all'indirizzo `https://unisakickly.github.io/kickly/`. Il pacchetto installabile (**APK**) è invece disponibile solo per dispositivi **Android**, che sono anche gli unici a ricevere le notifiche push di sistema.
 
 8. **Quanto trattiene Kickly al Gestore del Campo su ogni prenotazione?**  
-   Kickly applica una commissione piattaforma dell'**8%** sull'importo della prenotazione a carico del Gestore del Campo (i giocatori pagano esattamente la quota risultante dalla divisione della tariffa oraria per il numero di posti, senza costi aggiuntivi).
+   Kickly applica una commissione piattaforma del **5%** sull'importo della prenotazione a carico del Gestore del Campo (i giocatori pagano esattamente la quota risultante dalla divisione della tariffa oraria per il numero di posti, senza costi aggiuntivi).
 
 ---
 
