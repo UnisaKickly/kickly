@@ -28,6 +28,7 @@ import 'package:kickly/features/partite/domain/partita.dart';
 import 'package:kickly/features/partite/domain/partita_repository.dart';
 import 'package:kickly/features/partite/domain/prenotazione.dart';
 import 'package:kickly/features/partite/domain/prenotazione_control.dart';
+import 'package:kickly/features/strutture/domain/campo.dart';
 import 'package:kickly/features/partite/domain/prenotazione_repository.dart';
 import 'package:kickly/features/strutture/domain/campo_repository.dart';
 import 'package:kickly/features/strutture/domain/gestione_campi_control.dart';
@@ -47,6 +48,15 @@ class _MockGestioneTransazioniControl extends Mock
 const _campoMiloneSarno = 'campo-milone-sarno';
 const _orariMiloneSarno = 'lun-dom 08:00-23:00';
 const _tariffaMiloneSarno = 60.0;
+const _campoMilone = Campo(
+  id: _campoMiloneSarno,
+  gestoreCampoId: 'gestore-campo-milone-sarno',
+  nome: 'Campo Milone Sarno',
+  ubicazione: 'Sarno',
+  tariffaOraria: _tariffaMiloneSarno,
+  orariDisponibilita: _orariMiloneSarno,
+  tipologia: '5v5',
+);
 
 /// Organizzatore (utente autenticato) e lega "Amici del Calcetto" (TC_3.1_9).
 const _organizzatore = 'giocatore-organizzatore';
@@ -177,7 +187,7 @@ void main() {
       await expectLater(
         control.richiediRiepilogo(
           dataOra: DateTime(2026, 11, 10, 19, 0),
-          campoId: _campoMiloneSarno,
+          campo: _campoMilone,
           tipologia: '5vs5',
           numPartecipantiRichiesti: 10,
           privacy: PrivacyPartita.pubblica,
@@ -206,7 +216,7 @@ void main() {
       await expectLater(
         control.richiediRiepilogo(
           dataOra: null,
-          campoId: _campoMiloneSarno,
+          campo: _campoMilone,
           tipologia: '5vs5',
           numPartecipantiRichiesti: 10,
           privacy: PrivacyPartita.pubblica,
@@ -233,7 +243,7 @@ void main() {
       await expectLater(
         control.richiediRiepilogo(
           dataOra: DateTime(2026, 12, 15, 20, 0),
-          campoId: null,
+          campo: null,
           tipologia: '5vs5',
           numPartecipantiRichiesti: 10,
           privacy: PrivacyPartita.pubblica,
@@ -260,7 +270,7 @@ void main() {
       await expectLater(
         control.richiediRiepilogo(
           dataOra: DateTime(2026, 12, 15, 20, 0),
-          campoId: _campoMiloneSarno,
+          campo: _campoMilone,
           tipologia: '5vs5',
           numPartecipantiRichiesti: 0,
           privacy: PrivacyPartita.pubblica,
@@ -287,7 +297,7 @@ void main() {
       await expectLater(
         control.richiediRiepilogo(
           dataOra: DateTime(2026, 12, 15, 20, 0),
-          campoId: _campoMiloneSarno,
+          campo: _campoMilone,
           tipologia: null,
           numPartecipantiRichiesti: 10,
           privacy: PrivacyPartita.pubblica,
@@ -321,7 +331,7 @@ void main() {
       try {
         await control.richiediRiepilogo(
           dataOra: richiesto,
-          campoId: _campoMiloneSarno,
+          campo: _campoMilone,
           tipologia: '5vs5',
           numPartecipantiRichiesti: 10,
           privacy: PrivacyPartita.pubblica,
@@ -359,7 +369,7 @@ void main() {
       final dataOra = DateTime(2026, 12, 15, 20, 0);
       await control.richiediRiepilogo(
         dataOra: dataOra,
-        campoId: _campoMiloneSarno,
+        campo: _campoMilone,
         tipologia: '5vs5',
         numPartecipantiRichiesti: 10,
         privacy: PrivacyPartita.pubblica,
@@ -370,7 +380,7 @@ void main() {
       await expectLater(
         control.finalizzaCreazione(
           dataOra: dataOra,
-          campoId: _campoMiloneSarno,
+          campo: _campoMilone,
           tipologia: '5vs5',
           numPartecipantiRichiesti: 10,
           privacy: PrivacyPartita.pubblica,
@@ -401,7 +411,7 @@ void main() {
 
       final riepilogo = await control.richiediRiepilogo(
         dataOra: dataOra,
-        campoId: _campoMiloneSarno,
+        campo: _campoMilone,
         tipologia: '5vs5',
         numPartecipantiRichiesti: 10,
         privacy: PrivacyPartita.pubblica,
@@ -412,7 +422,7 @@ void main() {
 
       final risultato = await control.finalizzaCreazione(
         dataOra: dataOra,
-        campoId: _campoMiloneSarno,
+        campo: _campoMilone,
         tipologia: '5vs5',
         numPartecipantiRichiesti: 10,
         privacy: PrivacyPartita.pubblica,
@@ -460,7 +470,7 @@ void main() {
 
         final riepilogo = await control.richiediRiepilogo(
           dataOra: dataOra,
-          campoId: _campoMiloneSarno,
+          campo: _campoMilone,
           tipologia: '5vs5',
           numPartecipantiRichiesti: 10,
           privacy: PrivacyPartita.privata,
@@ -470,7 +480,7 @@ void main() {
 
         final risultato = await control.finalizzaCreazione(
           dataOra: dataOra,
-          campoId: _campoMiloneSarno,
+          campo: _campoMilone,
           tipologia: '5vs5',
           numPartecipantiRichiesti: 10,
           privacy: PrivacyPartita.privata,
