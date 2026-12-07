@@ -399,15 +399,16 @@ class GestionePartitaControl {
   /// importi sono quelli assegnati dal database alla prenotazione (D26):
   /// [quotaIndividuale] e la tariffa oraria concordata, cioe' il costo
   /// concordato diviso la durata dello slot. Lancia
-  /// [DettaglioPartitaNonDisponibileException] se partita, prenotazione o
-  /// campo non esistono piu'; gli errori di rete arrivano come AppException
+  /// [DettaglioPartitaNonDisponibileException] se la partita o il campo della
+  /// prenotazione non esistono piu'; senza prenotazione restituisce campo e
+  /// importi null (KCK-403); gli errori di rete arrivano come AppException
   /// del repository.
   Future<
     ({
       Partita partita,
-      Campo campo,
-      double tariffaOraria,
-      double quotaIndividuale,
+      Campo? campo,
+      double? tariffaOraria,
+      double? quotaIndividuale,
     })
   >
   visualizzaDettaglioPartita(String partitaId) async {
@@ -418,11 +419,21 @@ class GestionePartitaControl {
       );
     }
     final Partita? partita = await partitaRepository.findById(partitaId);
-    final Prenotazione? prenotazione = partita == null
-        ? null
-        : await prenotazioni.findByPartita(partitaId);
-    if (partita == null || prenotazione == null) {
+    if (partita == null) {
       throw DettaglioPartitaNonDisponibileException();
+    }
+    final Prenotazione? prenotazione = await prenotazioni.findByPartita(
+      partitaId,
+    );
+    // Partita senza Prenotazione (dati incompleti, KCK-403): il dettaglio si
+    // apre lo stesso, senza campo e importi, cosi' l'RSVP resta possibile.
+    if (prenotazione == null) {
+      return (
+        partita: partita,
+        campo: null,
+        tariffaOraria: null,
+        quotaIndividuale: null,
+      );
     }
     final List<Campo> campi = await gestioneCampiControl.visualizzaCampi();
     final Campo? campo = campi

@@ -558,9 +558,9 @@ class AppRouter {
   /// Valida l'entity Partita e i metadati necessari al dettaglio RSVP.
   static ({
     Partita partita,
-    Campo campo,
-    double tariffaOraria,
-    double quotaIndividuale,
+    Campo? campo,
+    double? tariffaOraria,
+    double? quotaIndividuale,
     String? nomeLega,
   })?
   _datiDettaglioRsvp(Object? extra) {
@@ -576,23 +576,25 @@ class AppRouter {
         partita.tipologia.trim().isEmpty ||
         partita.numPartecipantiRichiesti <= 0 ||
         !StatoPartita.valori.contains(partita.stato) ||
-        campo is! Campo ||
-        campo.id.trim().isEmpty ||
-        tariffaOraria is! double ||
-        !tariffaOraria.isFinite ||
-        tariffaOraria < 0 ||
-        quotaIndividuale is! double ||
-        !quotaIndividuale.isFinite ||
-        quotaIndividuale < 0 ||
+        // Partita senza Prenotazione (KCK-403): campo e importi assenti.
+        (campo != null && (campo is! Campo || campo.id.trim().isEmpty)) ||
+        (tariffaOraria != null &&
+            (tariffaOraria is! double ||
+                !tariffaOraria.isFinite ||
+                tariffaOraria < 0)) ||
+        (quotaIndividuale != null &&
+            (quotaIndividuale is! double ||
+                !quotaIndividuale.isFinite ||
+                quotaIndividuale < 0)) ||
         (nomeLega != null && nomeLega is! String)) {
       return null;
     }
     final String? nomeLegaValidato = nomeLega is String ? nomeLega : null;
     return (
       partita: partita,
-      campo: campo,
-      tariffaOraria: tariffaOraria,
-      quotaIndividuale: quotaIndividuale,
+      campo: campo as Campo?,
+      tariffaOraria: tariffaOraria as double?,
+      quotaIndividuale: quotaIndividuale as double?,
       nomeLega: nomeLegaValidato,
     );
   }
