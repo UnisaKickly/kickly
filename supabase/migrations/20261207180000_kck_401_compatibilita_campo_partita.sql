@@ -5,7 +5,7 @@
 CREATE OR REPLACE FUNCTION public.verifica_tipologia_campo_prenotazione()
 RETURNS trigger
 LANGUAGE plpgsql
-SECURITY INVOKER
+SECURITY DEFINER
 SET search_path = ''
 AS $$
 BEGIN
@@ -37,7 +37,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.verifica_tipologia_campo_prenotazione() IS
-    'KCK-401: impedisce nuove associazioni Prenotazione-Campo con tipologie diverse; gli aggiornamenti di altri attributi mantengono utilizzabili le prenotazioni legacy.';
+    'KCK-401: SECURITY DEFINER verifica le tipologie anche quando la RLS non rende visibile la Partita all''utente chiamante; gli aggiornamenti di altri attributi mantengono utilizzabili le prenotazioni legacy.';
 
 DROP TRIGGER IF EXISTS prenotazione_tipologia_campo_coerente
     ON public.prenotazione;
@@ -46,6 +46,9 @@ CREATE TRIGGER prenotazione_tipologia_campo_coerente
 BEFORE INSERT OR UPDATE ON public.prenotazione
 FOR EACH ROW
 EXECUTE FUNCTION public.verifica_tipologia_campo_prenotazione();
+
+REVOKE ALL ON FUNCTION public.verifica_tipologia_campo_prenotazione()
+    FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.crea_partita(
     p_giocatore_id uuid,

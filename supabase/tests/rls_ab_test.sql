@@ -849,6 +849,8 @@ SELECT is(
     0,
     'prenotazione: un esterno non legge la prenotazione'
 );
+-- P4 e Campo RLS 1 sono entrambi 5v5: il trigger passa e questo test verifica
+-- che la WITH CHECK rifiuti chi non organizza la partita.
 SELECT throws_ok(
     $$INSERT INTO public.prenotazione (partita_id, campo_id, intervallo, stato_blocco, scadenza_blocco,
                                        costo_concordato, quota_individuale, commissione, netto_gestore)
