@@ -29,6 +29,7 @@ import '../../../core/provider/gestione_partita_provider.dart';
 import '../../../core/provider/gestione_transazioni_provider.dart';
 import '../../../core/provider/registrazione_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
+import '../../../core/widget/segnaposto_caricamento.dart';
 import '../../pagamenti/domain/quota.dart';
 import '../../strutture/domain/campo.dart';
 import '../../utenza/domain/account.dart';
@@ -833,10 +834,7 @@ class _DashboardState extends ConsumerState<Dashboard> {
   List<Widget>? _statoCaricamentoOErrore() {
     if (_caricamento && _miePartite == null) {
       return const [
-        Padding(
-          padding: EdgeInsets.all(32),
-          child: Center(child: CircularProgressIndicator()),
-        ),
+        SegnapostoCaricamento(margine: EdgeInsets.symmetric(vertical: 8)),
       ];
     }
     if (_errore != null && _miePartite == null) {

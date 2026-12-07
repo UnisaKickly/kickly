@@ -17,6 +17,7 @@ export 'features/utenza/presentation/form_login.dart' show FormLogin;
 export 'features/utenza/presentation/form_registrazione.dart'
     show FormRegistrazione;
 import 'core/theme/tema_kickly.dart';
+import 'core/widget/cornice_larghezza_massima.dart';
 
 /// Applica tema e routing condivisi all'app Kickly.
 class KicklyApp extends StatefulWidget {
@@ -63,7 +64,13 @@ class _KicklyAppState extends State<KicklyApp> {
       debugShowCheckedModeBanner: false,
       theme: TemaKickly.crea(),
       routerConfig: _appRouter.router,
-      builder: TemaKickly.limitaScalaTesto,
+      // Testo di sistema entro 0,85-1,3 e, su schermi larghi, app centrata
+      // in una colonna come un telefono (KCK-399).
+      builder: (BuildContext context, Widget? figlio) =>
+          TemaKickly.limitaScalaTesto(
+            context,
+            CorniceLarghezzaMassima(figlio: figlio),
+          ),
     );
   }
 }
