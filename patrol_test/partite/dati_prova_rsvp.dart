@@ -122,6 +122,7 @@ class ScenarioRsvp {
                   'ubicazione': 'Centro Sportivo Arechi',
                   'tariffa_oraria': 60,
                   'orari_disponibilita': 'lun-dom 09:00-23:00',
+                  'tipologia': '5v5',
                 })
                 .select('id')
                 .single())['id']

@@ -22,6 +22,26 @@ SELECT is(
     'il seed contiene le 3 partite della parte B'
 );
 
+-- Campo 5v5 aggiuntivo per i test di slot, distinto dal Campo 8v8 del seed.
+INSERT INTO public.campo (
+    id,
+    gestore_campo_id,
+    nome,
+    ubicazione,
+    tariffa_oraria,
+    orari_disponibilita,
+    tipologia
+)
+VALUES (
+    '20200000-0000-4000-8000-000000000203',
+    '20200000-0000-4000-8000-000000000004',
+    'Campo Test 5v5',
+    'Via dei Test 2, Salerno',
+    60.00,
+    'lun-dom 09:00-23:00',
+    '5v5'
+);
+
 -- Partite di appoggio, senza prenotazione, per provare gli slot.
 INSERT INTO public.partita (id, giocatore_id, data_ora, tipologia, privacy, num_partecipanti_richiesti)
 VALUES
@@ -32,13 +52,13 @@ VALUES
 -- Slot sovrapposti impossibili a livello DB (criterio di accettazione).
 SELECT lives_ok(
     $$INSERT INTO public.prenotazione (partita_id, campo_id, intervallo, stato_blocco, scadenza_blocco, costo_concordato, quota_individuale, commissione, netto_gestore)
-      VALUES ('20200000-0000-4000-8000-000000000391', '20200000-0000-4000-8000-000000000202', '2026-12-10T18:00/2026-12-10T19:00', 'bloccato', now() + interval '1 day', 80, 8, 4, 76)$$,
+      VALUES ('20200000-0000-4000-8000-000000000391', '20200000-0000-4000-8000-000000000203', '2026-12-10T18:00/2026-12-10T19:00', 'bloccato', now() + interval '1 day', 60, 6, 3, 57)$$,
     'una prenotazione su uno slot libero viene accettata'
 );
 
 SELECT throws_ok(
     $$INSERT INTO public.prenotazione (partita_id, campo_id, intervallo, stato_blocco, scadenza_blocco, costo_concordato, quota_individuale, commissione, netto_gestore)
-      VALUES ('20200000-0000-4000-8000-000000000393', '20200000-0000-4000-8000-000000000202', '2026-12-10T18:30/2026-12-10T19:30', 'confermato', NULL, 80, 8, 4, 76)$$,
+      VALUES ('20200000-0000-4000-8000-000000000393', '20200000-0000-4000-8000-000000000203', '2026-12-10T18:30/2026-12-10T19:30', 'confermato', NULL, 60, 6, 3, 57)$$,
     '23P01',
     NULL,
     'due prenotazioni attive sovrapposte sullo stesso campo vengono rifiutate'
@@ -46,7 +66,7 @@ SELECT throws_ok(
 
 SELECT lives_ok(
     $$INSERT INTO public.prenotazione (partita_id, campo_id, intervallo, stato_blocco, scadenza_blocco, costo_concordato, quota_individuale, commissione, netto_gestore)
-      VALUES ('20200000-0000-4000-8000-000000000392', '20200000-0000-4000-8000-000000000202', '2026-12-10T19:00/2026-12-10T20:00', 'bloccato', now() + interval '1 day', 80, 8, 4, 76)$$,
+      VALUES ('20200000-0000-4000-8000-000000000392', '20200000-0000-4000-8000-000000000203', '2026-12-10T19:00/2026-12-10T20:00', 'bloccato', now() + interval '1 day', 60, 6, 3, 57)$$,
     'uno slot che inizia quando finisce il precedente viene accettato'
 );
 
@@ -58,7 +78,7 @@ SELECT lives_ok(
 
 SELECT throws_ok(
     $$INSERT INTO public.prenotazione (partita_id, campo_id, intervallo, stato_blocco, scadenza_blocco, costo_concordato, quota_individuale, commissione, netto_gestore)
-      VALUES ('20200000-0000-4000-8000-000000000303', '20200000-0000-4000-8000-000000000202', '2026-12-11T18:00/2026-12-11T19:00', 'bloccato', now() + interval '1 day', 80, 8, 4, 76)$$,
+      VALUES ('20200000-0000-4000-8000-000000000303', '20200000-0000-4000-8000-000000000203', '2026-12-11T18:00/2026-12-11T19:00', 'bloccato', now() + interval '1 day', 60, 6, 3, 57)$$,
     '23505',
     NULL,
     'una seconda prenotazione per la stessa partita viene rifiutata'
@@ -66,7 +86,7 @@ SELECT throws_ok(
 
 SELECT throws_ok(
     $$INSERT INTO public.prenotazione (partita_id, campo_id, intervallo, stato_blocco, scadenza_blocco, costo_concordato, quota_individuale, commissione, netto_gestore)
-      VALUES ('20200000-0000-4000-8000-000000000301', '20200000-0000-4000-8000-000000000201', '2026-12-11T19:00/2026-12-11T18:00', 'bloccato', now() + interval '1 day', 60, 6, 3, 57)$$,
+      VALUES ('20200000-0000-4000-8000-000000000301', '20200000-0000-4000-8000-000000000203', '2026-12-11T19:00/2026-12-11T18:00', 'bloccato', now() + interval '1 day', 60, 6, 3, 57)$$,
     '23514',
     NULL,
     'un intervallo con la fine prima dell''inizio viene rifiutato'

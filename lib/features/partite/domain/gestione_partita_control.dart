@@ -188,7 +188,7 @@ class GestionePartitaControl {
   /// "pubblica senza lega" lo garantisce il CHECK del database (D24).
   Future<({double tariffaOraria, double quotaIndividuale})> richiediRiepilogo({
     required DateTime? dataOra,
-    required String? campoId,
+    required Campo? campo,
     required String? tipologia,
     required int? numPartecipantiRichiesti,
     required String privacy,
@@ -196,7 +196,7 @@ class GestionePartitaControl {
   }) async {
     final parametri = _validaParametri(
       dataOra: dataOra,
-      campoId: campoId,
+      campo: campo,
       tipologia: tipologia,
       numPartecipantiRichiesti: numPartecipantiRichiesti,
     );
@@ -234,7 +234,7 @@ class GestionePartitaControl {
   /// prenotaSlot (slot preso nel frattempo, rete).
   Future<({Partita partita, Prenotazione prenotazione})> finalizzaCreazione({
     required DateTime? dataOra,
-    required String? campoId,
+    required Campo? campo,
     required String? tipologia,
     required int? numPartecipantiRichiesti,
     required String privacy,
@@ -243,7 +243,7 @@ class GestionePartitaControl {
   }) async {
     final parametri = _validaParametri(
       dataOra: dataOra,
-      campoId: campoId,
+      campo: campo,
       tipologia: tipologia,
       numPartecipantiRichiesti: numPartecipantiRichiesti,
     );
@@ -485,7 +485,7 @@ class GestionePartitaControl {
   })
   _validaParametri({
     required DateTime? dataOra,
-    required String? campoId,
+    required Campo? campo,
     required String? tipologia,
     required int? numPartecipantiRichiesti,
   }) {
@@ -514,19 +514,28 @@ class GestionePartitaControl {
             "dell'inizio.",
       );
     }
-    // TC_3.1_3: struttura sportiva non selezionata.
-    if (campoId == null || campoId.trim().isEmpty) {
-      throw ParametriPartitaNonValidiException(
-        campo: ParametriPartitaNonValidiException.campoCampo,
-        message: 'Seleziona un campo.',
-      );
-    }
     // TC_3.1_5: tipologia non selezionata o non tra quelle ammesse.
     final tipologiaDb = _tipologiaPerDatabase(tipologia);
     if (tipologiaDb == null) {
       throw ParametriPartitaNonValidiException(
         campo: ParametriPartitaNonValidiException.campoTipologia,
         message: 'Seleziona una tipologia (es. 5vs5, 7vs7, 11vs11).',
+      );
+    }
+    // TC_3.1_3: struttura sportiva non selezionata.
+    if (campo == null || campo.id.trim().isEmpty) {
+      throw ParametriPartitaNonValidiException(
+        campo: ParametriPartitaNonValidiException.campoCampo,
+        message: 'Seleziona un campo.',
+      );
+    }
+    // Il campo deve avere una tipologia definita e identica a quella scelta.
+    if (campo.tipologia == null || campo.tipologia != tipologiaDb) {
+      throw ParametriPartitaNonValidiException(
+        campo: ParametriPartitaNonValidiException.campoCampo,
+        message:
+            'Il campo selezionato non supporta la tipologia scelta. '
+            'Seleziona un campo compatibile.',
       );
     }
     // TC_3.1_4: numero pari, almeno 2n della tipologia e al massimo 30
@@ -546,7 +555,7 @@ class GestionePartitaControl {
     }
     return (
       dataOra: dataOra,
-      campoId: campoId,
+      campoId: campo.id,
       tipologia: tipologiaDb,
       numPartecipantiRichiesti: numero,
     );

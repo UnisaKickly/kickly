@@ -120,7 +120,8 @@ INSERT INTO public.campo (
     nome,
     ubicazione,
     tariffa_oraria,
-    orari_disponibilita
+    orari_disponibilita,
+    tipologia
 )
 VALUES (
     '27100000-0000-4000-8000-000000000101',
@@ -128,7 +129,8 @@ VALUES (
     'Campo Test 271',
     'Via Roma 1, Salerno',
     60.00,
-    'lun-dom 09:00-23:00'
+    'lun-dom 09:00-23:00',
+    '5v5'
 );
 
 -- Le RPC non sono eseguibili da anon.

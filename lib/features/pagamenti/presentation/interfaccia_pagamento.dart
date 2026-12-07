@@ -288,7 +288,11 @@ class _InterfacciaPagamentoState extends State<InterfacciaPagamento>
           Text(
             _euro(quota.importo),
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 38, fontWeight: FontWeight.w700),
+            style: const TextStyle(
+              color: ColoriKickly.testo,
+              fontSize: 38,
+              fontWeight: FontWeight.w700,
+            ),
           ),
           const SizedBox(height: 20),
           _scheda(
@@ -321,6 +325,7 @@ class _InterfacciaPagamentoState extends State<InterfacciaPagamento>
                   Text(
                     '${_quoteMancanti ?? '—'}',
                     style: const TextStyle(
+                      color: ColoriKickly.testo,
                       fontSize: 20,
                       fontWeight: FontWeight.w700,
                     ),
@@ -400,7 +405,11 @@ class _InterfacciaPagamentoState extends State<InterfacciaPagamento>
           const Text(
             'Quota versata',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+            style: TextStyle(
+              color: ColoriKickly.testo,
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+            ),
           ),
           const SizedBox(height: 12),
           Text(
@@ -495,7 +504,11 @@ class _InterfacciaPagamentoState extends State<InterfacciaPagamento>
           const Text(
             'Pagamento non riuscito',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
+            style: TextStyle(
+              color: ColoriKickly.testo,
+              fontSize: 23,
+              fontWeight: FontWeight.w700,
+            ),
           ),
           const SizedBox(height: 12),
           Text(

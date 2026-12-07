@@ -618,11 +618,11 @@ RESET ROLE;
 -- ---------------------------------------------------------------------------
 -- Dati fittizi delle tabelle B (come postgres)
 -- ---------------------------------------------------------------------------
-INSERT INTO public.campo (id, gestore_campo_id, nome, ubicazione, tariffa_oraria, orari_disponibilita)
+INSERT INTO public.campo (id, gestore_campo_id, nome, ubicazione, tariffa_oraria, orari_disponibilita, tipologia)
 VALUES (
     '20400000-0000-4000-8000-000000000201',
     '20400000-0000-4000-8000-000000000004',
-    'Campo RLS 1', 'Via Fittizia 1, Salerno', 60.00, 'lun-dom 09:00-23:00'
+    'Campo RLS 1', 'Via Fittizia 1, Salerno', 60.00, 'lun-dom 09:00-23:00', '5v5'
 );
 
 -- P1 di lega L1 Conclusa, P2 pubblica Aperta tra 17 giorni, P3 privata senza
@@ -849,6 +849,8 @@ SELECT is(
     0,
     'prenotazione: un esterno non legge la prenotazione'
 );
+-- P4 e Campo RLS 1 sono entrambi 5v5: il trigger passa e questo test verifica
+-- che la WITH CHECK rifiuti chi non organizza la partita.
 SELECT throws_ok(
     $$INSERT INTO public.prenotazione (partita_id, campo_id, intervallo, stato_blocco, scadenza_blocco,
                                        costo_concordato, quota_individuale, commissione, netto_gestore)

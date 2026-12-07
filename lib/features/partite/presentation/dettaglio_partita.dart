@@ -373,7 +373,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     try {
       final risultato = await widget.gestionePartitaControl!.finalizzaCreazione(
         dataOra: widget.dataOra,
-        campoId: widget.campo!.id,
+        campo: widget.campo!,
         tipologia: widget.tipologia,
         numPartecipantiRichiesti: widget.numPartecipantiRichiesti,
         privacy: widget.privacy!,
