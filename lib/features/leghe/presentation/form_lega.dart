@@ -129,7 +129,7 @@ class _FormLegaState extends ConsumerState<FormLega> {
     } on Object {
       // Errore non previsto: messaggio generico, senza dettagli tecnici.
       _mostraErrore(
-        () => _erroreGenerale = 'Si e\' verificato un errore. Riprova.',
+        () => _erroreGenerale = 'Si è verificato un errore. Riprova.',
       );
     }
   }

@@ -439,7 +439,9 @@ class _DashboardLegaState extends ConsumerState<DashboardLega> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('MEMBRI', style: Theme.of(context).textTheme.labelMedium),
-                Text('${membri.length} membri'),
+                Text(
+                  '${membri.length} ${membri.length == 1 ? 'membro' : 'membri'}',
+                ),
               ],
             ),
             const SizedBox(height: 8),
