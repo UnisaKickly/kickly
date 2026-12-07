@@ -1139,22 +1139,35 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
         return Padding(
           padding: const EdgeInsets.only(top: 12),
           child: FilledButton.icon(
-            onPressed: () => context.push(
-              '/pagamento/${quota.id}/${partita.id}',
-              extra: {
-                'titoloPartita':
-                    'Calcetto ${_formattaTipologia(partita.tipologia)}',
-                'nomeCampo': widget.campo.nome,
-                'costoCampo': widget.tariffaOraria,
-                'numPartecipanti': partita.numPartecipantiRichiesti,
-              },
-            ),
+            onPressed: () => _apriPagamento(context, quota, partita),
             icon: const Icon(Icons.payment),
             label: const Text('Paga la quota'),
           ),
         );
       },
     );
+  }
+
+  /// Apre il pagamento e rilegge la quota reale quando si torna al dettaglio.
+  Future<void> _apriPagamento(
+    BuildContext context,
+    Quota quota,
+    Partita partita,
+  ) async {
+    await context.push(
+      '/pagamento/${quota.id}/${partita.id}',
+      extra: {
+        'titoloPartita': 'Calcetto ${_formattaTipologia(partita.tipologia)}',
+        'nomeCampo': widget.campo.nome,
+        'costoCampo': widget.tariffaOraria,
+        'numPartecipanti': partita.numPartecipantiRichiesti,
+      },
+    );
+    if (!mounted) return;
+
+    setState(() {
+      _quotaGiocatore = _leggiQuotaGiocatore();
+    });
   }
 
   /// Converte un errore delle letture delle azioni in un messaggio applicativo.
