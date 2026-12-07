@@ -405,54 +405,6 @@ Future<void> selezionaGiornoDaSelettore(
       .tap();
 }
 
-/// Sceglie [ora]:[minuto] nel selettore dell'orario (pulsante INIZIO) usando
-/// l'inserimento da tastiera, che funziona sia con l'orologio a 24 ore sia con
-/// quello a 12 ore (AM/PM) dell'emulatore.
-Future<void> selezionaOraDaSelettore(
-  PatrolIntegrationTester $,
-  int ora,
-  int minuto,
-) async {
-  await $('Seleziona ora').scrollTo().tap();
-  final Finder dialogo = find.byType(TimePickerDialog);
-  await $(dialogo).waitUntilVisible();
-
-  // Passa dal quadrante all'inserimento numerico.
-  await $(
-    find.descendant(
-      of: dialogo,
-      matching: find.byWidgetPredicate(
-        (Widget widget) =>
-            widget is Icon &&
-            (widget.icon == Icons.keyboard_outlined ||
-                widget.icon == Icons.keyboard),
-      ),
-    ),
-  ).tap();
-
-  final bool formato12Ore = find
-      .descendant(of: dialogo, matching: find.text('PM'))
-      .evaluate()
-      .isNotEmpty;
-  final int oraMostrata = formato12Ore ? (ora % 12 == 0 ? 12 : ora % 12) : ora;
-  final Finder campi = find.descendant(
-    of: dialogo,
-    matching: find.byType(TextField),
-  );
-  await $(campi.at(0)).enterText('$oraMostrata');
-  await $(campi.at(1)).enterText(minuto.toString().padLeft(2, '0'));
-  if (formato12Ore) {
-    await $(
-      find.descendant(
-        of: dialogo,
-        matching: find.text(ora >= 12 ? 'PM' : 'AM'),
-      ),
-    ).tap();
-  }
-  await $(find.descendant(of: dialogo, matching: find.byType(TextButton)).last)
-      .tap();
-}
-
 /// Tocca un orario libero della disponibilità del campo (es. "20:00"), che
 /// imposta anche il giorno mostrato: va usato dopo aver scelto campo e giorno.
 Future<void> selezionaOrarioLibero(
