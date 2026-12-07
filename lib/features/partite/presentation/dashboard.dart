@@ -183,8 +183,14 @@ class _DashboardState extends ConsumerState<Dashboard> {
       StatoPartita.confermata,
       if (widget._sezione == _Sezione.partite) StatoPartita.conclusa,
     };
+    final DateTime adesso = DateTime.now();
     final List<Partita> mieInElenco = mie
-        .where((Partita partita) => statiInElenco.contains(partita.stato))
+        .where(
+          (Partita partita) =>
+              statiInElenco.contains(partita.stato) &&
+              (partita.stato == StatoPartita.conclusa ||
+                  _ancoraDaGiocare(partita, adesso)),
+        )
         .toList();
     final List<Partita> pubblicheNonMie = pubbliche
         .where((Partita partita) => !mieIds.contains(partita.id))
@@ -858,9 +864,25 @@ class _DashboardState extends ConsumerState<Dashboard> {
       StatoPartita.completa,
       StatoPartita.confermata,
     };
+    final DateTime adesso = DateTime.now();
     return (_miePartite ?? const <Partita>[])
-        .where((Partita p) => stati.contains(p.stato))
+        .where(
+          (Partita p) => stati.contains(p.stato) && _ancoraDaGiocare(p, adesso),
+        )
         .toList();
+  }
+
+  /// Dice se la partita si puo' ancora giocare e quindi resta "in programma".
+  ///
+  /// Una partita Aperta o Completa con l'orario d'inizio gia' passato non si
+  /// giochera' piu' (lo slot non e' confermato), ma nessuno la chiude: senza
+  /// questo filtro resterebbe in elenco per sempre. Una Confermata resta
+  /// visibile finche' non passa a Conclusa (D1), anche mentre si gioca. Lo
+  /// stesso criterio vale per le etichette dello stato personale, cosi' ogni
+  /// card mostrata ha la sua.
+  static bool _ancoraDaGiocare(Partita partita, DateTime adesso) {
+    return partita.stato == StatoPartita.confermata ||
+        partita.dataOra.isAfter(adesso);
   }
 
   /// Partite del Giocatore gia' giocate (Conclusa), dalla piu' recente.

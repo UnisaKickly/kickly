@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -322,6 +324,55 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     }
   }
 
+  /// Apre il dettaglio della partita appena pubblicata (UI_PAR_4).
+  ///
+  /// Ordine delle chiamate (nessun sequence diagram): DettaglioPartita ->
+  /// GestionePartitaControl.visualizzaDettaglioPartita -> PartitaRepository,
+  /// PrenotazioneRepository e GestioneCampiControl. Si chiudono il riepilogo
+  /// e il modulo di creazione (chi li aveva aperti ricarica le sue partite),
+  /// poi si apre il dettaglio: "Indietro" torna alla schermata di partenza
+  /// (Partite o dashboard della lega) e non al modulo, che creerebbe una
+  /// seconda partita.
+  Future<void> _vaiAllaPartita() async {
+    final Partita? creata = _partitaCreata;
+    if (creata == null || _caricamento) return;
+    final GoRouter router = GoRouter.of(context);
+    final NavigatorState navigator = Navigator.of(context);
+    setState(() {
+      _caricamento = true;
+      _errore = null;
+    });
+    try {
+      final dati = await widget.gestionePartitaControl!
+          .visualizzaDettaglioPartita(creata.id);
+      if (!mounted) return;
+      // Chiude il riepilogo e, sotto, il modulo di creazione.
+      navigator.pop();
+      if (navigator.canPop()) navigator.pop();
+      // Il riepilogo e' gia' chiuso: non si attende la chiusura del dettaglio.
+      unawaited(
+        router.push(
+          '/partite/${dati.partita.id}',
+          extra: <String, Object?>{
+            'partita': dati.partita,
+            'campo': dati.campo,
+            'tariffaOraria': dati.tariffaOraria,
+            'quotaIndividuale': dati.quotaIndividuale,
+            'nomeLega': widget.nomeLega,
+          },
+        ),
+      );
+    } on AppException catch (errore) {
+      _mostraErrore(errore.message);
+    } on Object {
+      _mostraErrore(AppException.unexpected().message);
+    } finally {
+      if (mounted && _caricamento) {
+        setState(() => _caricamento = false);
+      }
+    }
+  }
+
   /// Invia la conferma o il ritiro, conservando gli errori specifici e
   /// mostrando un messaggio generico per quelli imprevisti.
   Future<void> _inviaRisposta({required bool conferma}) async {
@@ -559,6 +610,15 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     }
   }
 
+  /// Dopo la pubblicazione "Indietro" chiude il riepilogo e il modulo di
+  /// creazione e torna alla schermata di partenza: tornare al modulo
+  /// permetterebbe di creare la stessa partita una seconda volta.
+  void _chiudiDopoPubblicazione() {
+    final NavigatorState navigator = Navigator.of(context);
+    navigator.pop();
+    if (navigator.canPop()) navigator.pop();
+  }
+
   /// Formattta data e ora in italiano senza introdurre dipendenze.
   String _formattaDataOra(DateTime dataOra) {
     const List<String> giorni = [
@@ -617,11 +677,13 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
         ? 'Privata'
         : 'Privata · solo membri della lega';
 
-    return Scaffold(
+    final Widget riepilogo = Scaffold(
       appBar: AppBar(
         leading: IconButton(
           tooltip: 'Indietro',
-          onPressed: _modificaDati,
+          onPressed: _partitaCreata == null
+              ? _modificaDati
+              : _chiudiDopoPubblicazione,
           icon: const Icon(Icons.arrow_back),
         ),
         title: const Text('Riepilogo partita'),
@@ -734,8 +796,12 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
             mainAxisSize: MainAxisSize.min,
             children: [
               FilledButton(
-                onPressed: _caricamento || _partitaCreata != null
+                // Dopo la pubblicazione il comando porta alla partita creata,
+                // cosi' il riepilogo non resta un vicolo cieco.
+                onPressed: _caricamento
                     ? null
+                    : _partitaCreata != null
+                    ? _vaiAllaPartita
                     : _pubblicaPartita,
                 child: _caricamento
                     ? SizedBox(
@@ -746,24 +812,46 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                           color: Theme.of(context).colorScheme.onPrimary,
                         ),
                       )
-                    : Text(_errore == null ? 'Pubblica la partita' : 'Riprova'),
+                    : Text(
+                        _partitaCreata != null
+                            ? 'Vai alla partita'
+                            : _errore == null
+                            ? 'Pubblica la partita'
+                            : 'Riprova',
+                      ),
               ),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: _caricamento ? null : _modificaDati,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                  foregroundColor: ColoriKickly.testo,
-                  side: const BorderSide(color: ColoriKickly.bordo),
-                  shape: const StadiumBorder(),
-                  textStyle: const TextStyle(fontWeight: FontWeight.w700),
+              // Una partita gia' pubblicata non si modifica dal riepilogo:
+              // tornare al modulo ne creerebbe un'altra.
+              if (_partitaCreata == null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: _caricamento ? null : _modificaDati,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    foregroundColor: ColoriKickly.testo,
+                    side: const BorderSide(color: ColoriKickly.bordo),
+                    shape: const StadiumBorder(),
+                    textStyle: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  child: const Text('Modifica i dati'),
                 ),
-                child: const Text('Modifica i dati'),
-              ),
+              ],
             ],
           ),
         ),
       ),
+    );
+
+    // Dopo la pubblicazione il tasto Indietro di sistema non torna al form
+    // (la partita esiste gia'): chiude riepilogo e form come la freccia.
+    return PopScope(
+      canPop: _partitaCreata == null,
+      onPopInvokedWithResult: (bool didPop, Object? _) {
+        if (!didPop && _partitaCreata != null) {
+          _chiudiDopoPubblicazione();
+        }
+      },
+      child: riepilogo,
     );
   }
 
