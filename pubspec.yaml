@@ -24,6 +24,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/logo_kickly.png
 
 # Configurazione di Patrol per i test end-to-end (KCK-309, docs/test/patrol.md).
 # I test stanno in patrol_test/ (cartella di default).
