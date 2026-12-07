@@ -411,8 +411,8 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
               const Padding(
                 padding: EdgeInsets.only(top: 4),
                 child: Text(
-                  'La quota individuale esatta sarà calcolata dal Control '
-                  'nel riepilogo.',
+                  'La quota a giocatore compare nel riepilogo, divisa tra '
+                  'i partecipanti.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: ColoriKickly.testoSecondario,
@@ -671,8 +671,8 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
         : privata
         ? 'Accesso consentito solo su invito diretto. '
               'I posti liberi non compaiono nella bacheca pubblica.'
-        : 'Visibile a tutti nella bacheca pubblica: chiunque puo\' '
-              'unirsi finche\' ci sono posti.';
+        : 'Visibile a tutti nella bacheca pubblica: chiunque può '
+              'unirsi finché ci sono posti.';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

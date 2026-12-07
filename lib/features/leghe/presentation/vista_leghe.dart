@@ -24,6 +24,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/provider/gestione_lega_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
+import '../../../core/widget/segnaposto_caricamento.dart';
 import '../domain/gestione_adesione_control.dart';
 import '../domain/lega.dart';
 
@@ -110,7 +111,7 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
     } on AppException catch (errore) {
       _mostraErrore(errore.message);
     } on Object {
-      _mostraErrore('Si e\' verificato un errore. Riprova.');
+      _mostraErrore('Si è verificato un errore. Riprova.');
     }
   }
 
@@ -168,7 +169,7 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
     } on AppException catch (errore) {
       _mostraErrorePubbliche(numero, errore.message);
     } on Object {
-      _mostraErrorePubbliche(numero, 'Si e\' verificato un errore. Riprova.');
+      _mostraErrorePubbliche(numero, 'Si è verificato un errore. Riprova.');
     }
   }
 
@@ -206,7 +207,7 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
       _mostraAvviso(errore.message);
       return;
     } on Object {
-      _mostraAvviso('Si e\' verificato un errore. Riprova.');
+      _mostraAvviso('Si è verificato un errore. Riprova.');
       return;
     }
     if (!mounted) return;
@@ -337,10 +338,7 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
   List<Widget> _elencoPubbliche(TextTheme testo) {
     if (_caricamentoPubbliche && _pubbliche == null) {
       return const [
-        Padding(
-          padding: EdgeInsets.all(32),
-          child: Center(child: CircularProgressIndicator()),
-        ),
+        SegnapostoCaricamento(margine: EdgeInsets.symmetric(vertical: 8)),
       ];
     }
     if (_errorePubbliche != null) {
@@ -417,10 +415,7 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
   List<Widget> _contenuto(TextTheme testo) {
     if (_caricamento) {
       return const [
-        Padding(
-          padding: EdgeInsets.all(32),
-          child: Center(child: CircularProgressIndicator()),
-        ),
+        SegnapostoCaricamento(margine: EdgeInsets.symmetric(vertical: 8)),
       ];
     }
     if (_errore != null) {
