@@ -17,6 +17,7 @@ import '../../pagamenti/presentation/sezione_rimborso.dart';
 import '../../strutture/domain/campo.dart';
 import '../domain/gestione_partita_control.dart';
 import '../domain/gestione_partecipazione_control.dart';
+import '../domain/partecipazione.dart';
 import '../domain/partita.dart';
 import '../domain/prenotazione_control.dart';
 
@@ -178,6 +179,22 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
   int? _ultimoNumeroPostiStream;
   int? _ultimoNumeroPostiOsservati;
 
+  /// Risposta RSVP del Giocatore autenticato (`RispostaStato`), oppure null se
+  /// non ha mai risposto. Un ritiro di una sessione precedente vale come "mai
+  /// risposto" (decisione del PM su KCK-391): il Control non legge
+  /// `rispostaStato`, solo se la presenza e' confermata.
+  String? _rispostaGiocatore;
+
+  /// Vero quando l'iscrizione del Giocatore e' nota (lettura riuscita o esito
+  /// di un RSVP). Finche' e' falso i pulsanti restano come prima di KCK-391 e
+  /// decide il server (D8).
+  bool _iscrizioneLetta = false;
+
+  /// Ultimo numero di posti liberi letto dallo stream: la barra dei pulsanti
+  /// sta fuori dalla card che ascolta lo stream (a singola sottoscrizione) e
+  /// si aggiorna con questo valore per sapere se la partita e' al completo.
+  final ValueNotifier<int?> _postiCorrenti = ValueNotifier<int?>(null);
+
   /// Vero dopo un annullamento eseguito da questa schermata (anche con
   /// rimborso non riuscito, perche' la partita e' comunque Annullata).
   bool _annullataInQuestaSchermata = false;
@@ -228,6 +245,62 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
         ? _votoMvpDisponibile(control, partita.id, idGiocatore)
         : Future<bool>.value(false);
     _quotaGiocatore = _leggiQuotaGiocatore();
+    if (_accettaRisposte && idGiocatore != null) {
+      _leggiRispostaGiocatore(control, partita.id, idGiocatore);
+    }
+  }
+
+  @override
+  /// Libera il valore condiviso con la barra dei pulsanti RSVP.
+  void dispose() {
+    _postiCorrenti.dispose();
+    super.dispose();
+  }
+
+  /// Legge se il Giocatore ha gia' confermato la presenza (KCK-391), per
+  /// decidere quali pulsanti RSVP mostrare a partita Completa.
+  ///
+  /// Usa GestionePartecipazioneControl.haPartecipazioneConfermata (D26). Se la
+  /// lettura fallisce l'iscrizione resta non nota: i pulsanti restano
+  /// disponibili e decide il server (D8). Un RSVP gia' arrivato ha la
+  /// precedenza su questa lettura, che potrebbe essere precedente.
+  Future<void> _leggiRispostaGiocatore(
+    GestionePartecipazioneControl control,
+    String partitaId,
+    String idGiocatore,
+  ) async {
+    final bool? confermata = await Future<bool>.sync(
+      () => control.haPartecipazioneConfermata(partitaId, idGiocatore),
+    ).then<bool?>((bool valore) => valore, onError: (Object _) => null);
+    if (!mounted || confermata == null) return;
+    if (_iscrizioneLetta || _invioRsvpInCorso) return;
+    setState(() {
+      _iscrizioneLetta = true;
+      _rispostaGiocatore = confermata ? RispostaStato.confermata : null;
+    });
+  }
+
+  /// Vero se la partita non ha posti liberi (stato Completa dello statechart).
+  ///
+  /// Stessa regola della card «Squadra convocata»: prima l'esito dell'ultimo
+  /// RSVP, poi l'ultimo valore dello stream, infine lo stato con cui la
+  /// partita e' stata aperta.
+  bool get _partitaAlCompleto {
+    if (_statoPartitaDaRsvp != null) {
+      return _statoPartitaDaRsvp == StatoPartita.completa;
+    }
+    final int? posti = _postiDisponibiliDaRsvp ?? _postiCorrenti.value;
+    if (posti != null) return posti == 0;
+    return widget.partita?.stato == StatoPartita.completa;
+  }
+
+  /// Passa alla barra dei pulsanti il numero di posti letto dallo stream,
+  /// dopo il frame: durante la build non si puo' notificare un altro widget.
+  void _pubblicaPostiCorrenti(int posti) {
+    if (_postiCorrenti.value == posti) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _postiCorrenti.value = posti;
+    });
   }
 
   /// Vero se il comando «Vota l'MVP» va mostrato (KCK-383, TC_4.1_4).
@@ -398,6 +471,8 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
         setState(() {
           _postiDisponibiliDaRsvp = esito.postiRimasti;
           _statoPartitaDaRsvp = esito.statoPartita;
+          _iscrizioneLetta = true;
+          _rispostaGiocatore = RispostaStato.confermata;
           _erroreRsvp = 'Hai già confermato la tua presenza a questa partita.';
         });
         return;
@@ -406,12 +481,29 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
         _postiDisponibiliDaRsvp = esito.postiRimasti;
         _statoPartitaDaRsvp = esito.statoPartita;
         _esitoRsvp = conferma ? 'Presenza confermata.' : 'Presenza ritirata.';
+        _iscrizioneLetta = true;
+        _rispostaGiocatore = conferma
+            ? RispostaStato.confermata
+            : RispostaStato.ritirata;
         if (conferma) {
           _quotaGiocatore = _leggiQuotaGiocatore();
         }
       });
-    } on PartitaAlCompletoException catch (errore) {
-      _mostraErroreRsvp(errore.message);
+    } on PartitaAlCompletoException {
+      // D8: la risposta non e' registrata. La partita e' Completa e il
+      // Giocatore non e' iscritto, quindi al posto dei pulsanti compare
+      // "Partita al completo" (un solo messaggio, non anche come errore).
+      if (!mounted) return;
+      setState(() {
+        _postiDisponibiliDaRsvp = 0;
+        _statoPartitaDaRsvp = StatoPartita.completa;
+        _iscrizioneLetta = true;
+        if (_rispostaGiocatore == RispostaStato.confermata) {
+          _rispostaGiocatore = null;
+        }
+        _erroreRsvp = null;
+        _esitoRsvp = null;
+      });
     } on PartitaNonApertaException catch (errore) {
       _mostraErroreRsvp(errore.message);
     } on PartitaNonTrovataException catch (errore) {
@@ -587,6 +679,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       _ultimoNumeroPostiStream = null;
       _postiDisponibiliDaRsvp = null;
       _statoPartitaDaRsvp = null;
+      _postiCorrenti.value = null;
       _streamPostiDisponibili = control.osservaPostiDisponibili(partita.id);
       _numeroRetryStream++;
     });
@@ -861,8 +954,6 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       gestionePartitaControlProvider,
     );
     final String? idGiocatore = ref.watch(idGiocatoreAutenticatoProvider)();
-    final bool rsvpDisattivato =
-        _invioRsvpInCorso || _annullamentoInCorso || !_accettaRisposte;
     final String? motivoAnnullamentoNegato = _motivoAnnullamentoNegato(
       gestionePartitaControl,
       idGiocatore,
@@ -1012,6 +1103,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                         _statoPartitaDaRsvp == StatoPartita.completa ||
                         (_statoPartitaDaRsvp == null && postiDisponibili == 0);
                     _aggiornaQuotaSePartitaCompleta(postiDisponibili);
+                    _pubblicaPostiCorrenti(postiDaStream);
                     final int partecipantiConfermati =
                         widget.numPartecipantiRichiesti - postiDisponibili;
                     final double avanzamento =
@@ -1090,22 +1182,83 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: rsvpDisattivato
-                      ? null
-                      : () => _inviaRisposta(conferma: false),
-                  child: _invioRsvpInCorso && _confermaInCorso == false
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2.5),
-                        )
-                      : const Text('Non ci sono'),
-                ),
+          child: ValueListenableBuilder<int?>(
+            valueListenable: _postiCorrenti,
+            builder: (BuildContext context, int? _, Widget? _) =>
+                _buildPulsantiRsvp(context),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Costruisce i pulsanti RSVP secondo lo stato della partita e la risposta
+  /// del Giocatore (KCK-391, tabella degli stati approvata dal PM).
+  ///
+  /// - Partita Completa e Giocatore non iscritto: nessun pulsante, compare
+  ///   "Partita al completo" (D8, TC_3.2_3).
+  /// - Partita Completa e Giocatore confermato: solo «Non ci sono», perche'
+  ///   il ritiro e' ammesso e riapre la partita (TC_3.2_6, statechart).
+  /// - Dopo una prima risposta: «Vuoi cambiare la tua scelta?» senza dialog,
+  ///   i pulsanti restano premibili (TC_3.2_1, TC_3.2_5).
+  /// - Risposte chiuse o partita Annullata: pulsanti disattivati come prima.
+  Widget _buildPulsantiRsvp(BuildContext context) {
+    final bool alCompleto = _accettaRisposte && _partitaAlCompleto;
+    final bool confermato = _rispostaGiocatore == RispostaStato.confermata;
+
+    if (alCompleto && _iscrizioneLetta && !confermato) {
+      return const Text(
+        'Partita al completo',
+        key: Key('dettaglio_partita_al_completo'),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: ColoriKickly.testoSecondario,
+          fontWeight: FontWeight.w700,
+        ),
+      );
+    }
+
+    final bool rsvpDisattivato =
+        _invioRsvpInCorso || _annullamentoInCorso || !_accettaRisposte;
+    final bool mostraCiSono = !(alCompleto && confermato);
+    final String? sceltaAttuale = !_accettaRisposte
+        ? null
+        : switch (_rispostaGiocatore) {
+            RispostaStato.confermata => 'Hai confermato la tua presenza.',
+            RispostaStato.ritirata => 'Hai detto che non ci sei.',
+            _ => null,
+          };
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (sceltaAttuale != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              '$sceltaAttuale Vuoi cambiare la tua scelta?',
+              key: const Key('dettaglio_partita_cambio_scelta'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: ColoriKickly.testoSecondario),
+            ),
+          ),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: rsvpDisattivato
+                    ? null
+                    : () => _inviaRisposta(conferma: false),
+                child: _invioRsvpInCorso && _confermaInCorso == false
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      )
+                    : const Text('Non ci sono'),
               ),
+            ),
+            if (mostraCiSono) ...[
               const SizedBox(width: 10),
               Expanded(
                 child: FilledButton(
@@ -1125,9 +1278,9 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                 ),
               ),
             ],
-          ),
+          ],
         ),
-      ),
+      ],
     );
   }
 
