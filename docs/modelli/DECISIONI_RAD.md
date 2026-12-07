@@ -292,6 +292,7 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
   * **Scarti rispetto al mock-up** (il modello prevale, regola di AGENTS.md): la commissione non e' mostrata come percentuale fissa (il mock-up UI_GES_3 riporta l'8%, D25/trigger usano il 5%); non esiste l'entity "struttura" (i campi appartengono direttamente al Gestore); non ci sono "formati ammessi" ne' piu' fasce orarie per campo; l'indicatore "slot liberi nelle prossime 48 ore" non e' previsto dal RAD; nelle righe delle prenotazioni mancano il formato della partita ("calcetto 5vs5") e le quote versate ("7 quote su 14"): partita e quote sono dei giocatori e le RLS non le mostrano al Gestore, e il RAD non prevede una lettura dedicata. Aggiungerle richiederebbe una policy o una funzione SQL nuova, da decidere con i PM (la prenotazione `bloccato` si presenta come "QUOTE IN CORSO" senza il conteggio).
   * **Rimborso:** un errore tecnico durante il rimborso dell'annullamento non e' piu' mostrato come errore tecnico: `GestionePartitaControl.gestisciAnnullamento` lo converte in `RimborsoNonRiuscitoException`.
 * **Ticket coinvolti:** KCK-223, KCK-227 (ramo Gestore, D3, D28); KCK-310 (annullamento e rimborso)
+* **Aggiornamento (07/12/2026, KCK-395):** lo scarto sui "formati ammessi" e' superato da D33: il Campo ha ora una sola `tipologia` (formato di gioco). Resta valido che un campo ha una sola fascia oraria.
 
 ---
 
@@ -311,3 +312,18 @@ Questo documento raccoglie le decisioni prese dal team per coprire i punti non s
 
 * **Problema:** Il mock-up UI_LEG_3 mostra nella card Codice invito «Condividi link» e «Copia codice», ma non un comando per sostituire un invito gia' condiviso.
 * **Decisione dei PM (KCK-377):** Nella card Codice invito della `DashboardLega` e' presente anche il pulsante «Rigenera codice» sotto «Condividi link» e «Copia codice»: e' uno scarto dichiarato dal mock-up UI_LEG_3. La rigenerazione usa `GestioneLegaControl.rigeneraCodiceInvito(idLega, idGiocatore)`, con controllo dei permessi riservato all'amministratore; genera secondo D29 (8 caratteri con `Random.secure()`, con retry su collisione) e salva tramite `LegaRepository.updateLega`. Il nuovo codice sostituisce immediatamente il precedente, invalidando il codice precedente e i link gia' inviati; il loro uso restituisce l'errore E2 di UC_LEG_1, «Codice d'invito errato o scaduto». La scadenza riparte da sette giorni dalla rigenerazione, come in D29.
+
+---
+
+## D33 – Tipologia del Campo (formato di gioco)
+
+* **Problema:** Il mock-up UI_GES_3 ha la sezione "FORMATI AMMESSI" (5vs5, 7vs7, 11vs11) e UI_GES_1 mostra il formato di ogni campo ("Calcio a 7 · € 80,00/ora"), ma `Campo` aveva solo nome, ubicazione, tariffaOraria e orariDisponibilita e D30 escludeva i "formati ammessi". I due mock-up non concordano: UI_GES_3 parla di piu' formati, UI_GES_1 ne mostra uno per campo.
+* **Decisione dei PM (KCK-395):**
+  * Il "tipo di campo" e' **solo il formato di gioco**; superficie e copertura (es. "sintetico coperto") non sono previste.
+  * Un solo valore per campo: attributo `Campo.tipologia: String [0..1]` (class diagram), colonna `campo.tipologia` con CHECK `campo_tipologia_check` sugli stessi valori di `Partita.tipologia` (`5v5` ... `11v11`, regola 1 di `class_diagram_sdd.md`). Supera la riga di D30 sui "formati ammessi" (vedi l'aggiornamento di D30).
+  * **Obbligatorieta':** facoltativa nel database e nell'entity (i campi creati prima di KCK-395, il seed e i test pgTAP restano `NULL`, mostrati in UI_GES_1 come "Tipo da definire"); obbligatoria in `GestioneCampiControl.salvaCampo`, che lancia `DatiCampoNonValidiException` (campo `tipologia`) se manca o non e' ammessa. Migration `20261207120000_kck_395_tipologia_campo.sql`; nessuna policy RLS nuova.
+  * **Valori in Strutture:** `Campo` e `GestioneCampiControl` non importano `TipologiaPartita` (la dipendenza Strutture -> Partite non e' ammessa da `component.puml`): i 7 valori sono ripetuti nella costante `GestioneCampiControl.tipologieCampo`.
+  * **Valori ripetuti:** i valori ammessi stanno in tre CHECK (`lega_tipologia_match_check`, `partita_tipologia_check`, `campo_tipologia_check`) e in due costanti Dart (`TipologiaPartita.valori` e `GestioneCampiControl.tipologieCampo`): se si aggiunge un formato, vanno aggiornati tutti insieme.
+  * **Scarti rispetto al mock-up** (il modello prevale): la sezione di UI_GES_3 si chiama "Tipo di campo", a scelta singola, con 7 chip invece di 3; l'etichetta e' "5vs5" come nel mock-up (il valore si converte come in `FormCreazionePartita`, che pero' mostra "5 vs 5"); il formato compare in UI_GES_1 (elenco campi) e nella sezione "I TUOI CAMPI" della Home (UI_GES_2) come "7vs7", non come "Calcio a 7" / "Calcetto 5vs5".
+* **Punto aperto (RF_PAR_1, fuori da KCK-395):** se la creazione della partita debba proporre solo i campi compatibili con la tipologia scelta, con compatibilita' esatta (5v5 solo su campo 5v5) o "fino a" (un campo 11v11 ospita anche un 7v7), e come trattare i campi con tipologia `NULL`. Va deciso dai PM in un ticket separato.
+* **Ticket coinvolti:** KCK-395

@@ -2,7 +2,8 @@
 //
 // Rappresenta un campo della struttura sportiva di un Gestore (associazione
 // GestoreCampo 1 — 0..* Campo). Fornisce la tariffa da dividere tra i
-// partecipanti e gli orari di disponibilita' (tabella degli oggetti del RAD).
+// partecipanti, la tipologia (formato di gioco, D33) e gli orari di
+// disponibilita' (tabella degli oggetti del RAD).
 
 /// Campo sportivo di un Gestore, letto dalla tabella `campo`.
 ///
@@ -30,7 +31,14 @@ class Campo {
   /// (class_diagram_sdd.md §3, regola 5).
   final String orariDisponibilita;
 
-  /// Crea un Campo con tutti gli attributi del class diagram.
+  /// Tipologia del campo, cioe' il formato di gioco (`5v5` ... `11v11`, uno
+  /// dei valori di `GestioneCampiControl.tipologieCampo`, D33). E' null per i
+  /// campi creati prima di KCK-395: la colonna e' facoltativa, l'obbligo in
+  /// salvataggio lo verifica `GestioneCampiControl.salvaCampo`.
+  final String? tipologia;
+
+  /// Crea un Campo con tutti gli attributi del class diagram. [tipologia] e'
+  /// facoltativa per restare compatibile con i campi senza tipo (D33).
   const Campo({
     required this.id,
     required this.gestoreCampoId,
@@ -38,6 +46,7 @@ class Campo {
     required this.ubicazione,
     required this.tariffaOraria,
     required this.orariDisponibilita,
+    this.tipologia,
   });
 
   /// Crea un Campo da una riga di `campo` come la restituisce Supabase.
@@ -51,6 +60,8 @@ class Campo {
       ubicazione: json['ubicazione'] as String,
       tariffaOraria: (json['tariffa_oraria'] as num).toDouble(),
       orariDisponibilita: json['orari_disponibilita'] as String,
+      // Chiave assente o null: campo senza tipo (D33).
+      tipologia: json['tipologia'] as String?,
     );
   }
 
@@ -64,6 +75,7 @@ class Campo {
       'ubicazione': ubicazione,
       'tariffa_oraria': tariffaOraria,
       'orari_disponibilita': orariDisponibilita,
+      'tipologia': tipologia,
     };
   }
 }

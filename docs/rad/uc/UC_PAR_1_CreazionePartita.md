@@ -91,7 +91,7 @@ NA
 ## Tabella degli oggetti
 
 - `Partita` (Entity): È il singolo evento sportivo creato dall’organizzatore
-- `Campo` (Entity): È l’impianto sportivo dove si svolgerà. Fornisce la tariffa da dividere e la rappresentazione degli orari di disponibilità.
+- `Campo` (Entity): È l’impianto sportivo dove si svolgerà. Fornisce la tariffa da dividere, la tipologia (formato di gioco: da 5vs5 a 11vs11, D33) e la rappresentazione degli orari di disponibilità.
 - `Prenotazione` (Entity): Collega una Partita a un Campo per un intervallo temporale. Conserva stato e scadenza del blocco, costo concordato, quota individuale (calcolata dai costi e dai partecipanti), commissione e netto destinato al gestore.
 - `Partecipazione` (Entity): Associazione univoca (impedisce duplicati) tra un Giocatore e una Partita. Rappresenta risposta/stato, data della risposta, gol e assist della singola partita per ricavare le statistiche.
 - `PrenotazioneControl` (Control): Gestisce la verifica della disponibilità del Campo, il blocco temporaneo, la conferma e la liberazione dello slot.

@@ -237,6 +237,13 @@ String _descriviOrari(GestioneCampiControl control, Campo campo) {
       '${_hhmm(orari.chiusuraMinuti)}';
 }
 
+/// Etichetta della tipologia di un campo, es. "5vs5" da `5v5`, come nel
+/// mock-up UI_GES_3 (stessa conversione del valore di FormCreazionePartita,
+/// che pero' mostra "5 vs 5"); "Tipo da definire" per i campi creati prima
+/// di KCK-395 (D33).
+String _descriviTipologia(String? tipologia) =>
+    tipologia == null ? 'Tipo da definire' : tipologia.replaceFirst('v', 'vs');
+
 /// Messaggio dell'errore da mostrare all'utente.
 String _messaggio(Object errore) =>
     errore is AppException ? errore.message : AppException.unexpected().message;
@@ -524,7 +531,8 @@ class _HomeState extends ConsumerState<_Home>
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
-                  '${c.nome} · ${_euro(c.tariffaOraria)}/ora · '
+                  '${c.nome} · ${_descriviTipologia(c.tipologia)} · '
+                  '${_euro(c.tariffaOraria)}/ora · '
                   '${_descriviOrari(campiControl, c)}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -715,7 +723,9 @@ class _ElencoCampiState extends ConsumerState<_ElencoCampi> {
                     key: Key('dashboard_gestore_campo_${c.id}'),
                     title: Text(c.nome),
                     subtitle: Text(
-                      '${c.ubicazione}\n${_euro(c.tariffaOraria)}/ora · '
+                      '${c.ubicazione}\n'
+                      '${_descriviTipologia(c.tipologia)} · '
+                      '${_euro(c.tariffaOraria)}/ora · '
                       '${_descriviOrari(control, c)}',
                     ),
                     isThreeLine: true,
@@ -761,8 +771,9 @@ class _ElencoCampiState extends ConsumerState<_ElencoCampi> {
 // Modulo del campo (UI_GES_3)
 // ---------------------------------------------------------------------------
 
-/// Modulo di creazione o modifica di un campo: nome, indirizzo, tariffa e
-/// disponibilita' settimanale (una fascia, come `Campo.orariDisponibilita`).
+/// Modulo di creazione o modifica di un campo: nome, indirizzo, tipo di campo
+/// (formato di gioco, D33), tariffa e disponibilita' settimanale (una fascia,
+/// come `Campo.orariDisponibilita`).
 class _ModuloCampo extends ConsumerStatefulWidget {
   const _ModuloCampo({required this.campo});
 
@@ -781,6 +792,10 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
   int _giornoFine = 7;
   int _apertura = 9 * 60;
   int _chiusura = 23 * 60;
+
+  /// Tipologia scelta (`5v5` ... `11v11`); null finche' il Gestore non la
+  /// sceglie, anche per i campi creati prima di KCK-395.
+  String? _tipologia;
   bool _salvataggio = false;
   String? _erroreGenerale;
   final Map<String, String> _erroriCampo = {};
@@ -792,6 +807,7 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
     if (campo != null) {
       _nome.text = campo.nome;
       _ubicazione.text = campo.ubicazione;
+      _tipologia = campo.tipologia;
       _tariffa.text = campo.tariffaOraria
           .toStringAsFixed(2)
           .replaceAll('.', ',');
@@ -848,6 +864,7 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
               aperturaMinuti: _apertura,
               chiusuraMinuti: _chiusura,
             ),
+            tipologia: _tipologia,
           );
       if (!mounted) return;
       context.pop();
@@ -915,6 +932,15 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
                     _erroriCampo[DatiCampoNonValidiException.campoUbicazione],
               ),
             ),
+            const SizedBox(height: 12),
+            Text('Tipo di campo', style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 8),
+            _sceltaTipologia(),
+            if (_erroriCampo[DatiCampoNonValidiException.campoTipologia] !=
+                null)
+              _testoErrore(
+                _erroriCampo[DatiCampoNonValidiException.campoTipologia]!,
+              ),
             _titoloSezione(context, 'TARIFFA'),
             TextField(
               key: const Key('modulo_campo_tariffa'),
@@ -1095,6 +1121,44 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
       onChanged: _salvataggio
           ? null
           : (int? g) => g == null ? null : onChanged(g),
+    );
+  }
+
+  /// Scelta singola della tipologia del campo (UI_GES_3, D33): un chip per
+  /// ognuno dei valori di `GestioneCampiControl.tipologieCampo`, con
+  /// l'etichetta nel formato "5vs5" dei casi d'uso.
+  Widget _sceltaTipologia() {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final String tipologia in GestioneCampiControl.tipologieCampo)
+          ChoiceChip(
+            key: Key('modulo_campo_tipologia_$tipologia'),
+            label: Text(_descriviTipologia(tipologia)),
+            selected: _tipologia == tipologia,
+            showCheckmark: false,
+            shape: const StadiumBorder(
+              side: BorderSide(color: ColoriKickly.bordo),
+            ),
+            backgroundColor: ColoriKickly.card,
+            selectedColor: ColoriKickly.accento,
+            labelStyle: TextStyle(
+              color: _tipologia == tipologia
+                  ? Colors.black
+                  : ColoriKickly.testo,
+              fontWeight: FontWeight.w700,
+            ),
+            onSelected: _salvataggio
+                ? null
+                : (bool selezionata) => setState(() {
+                    _tipologia = selezionata ? tipologia : null;
+                    _erroriCampo.remove(
+                      DatiCampoNonValidiException.campoTipologia,
+                    );
+                  }),
+          ),
+      ],
     );
   }
 

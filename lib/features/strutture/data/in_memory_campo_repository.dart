@@ -60,6 +60,7 @@ class InMemoryCampoRepository implements CampoRepository {
       ubicazione: campo.ubicazione,
       tariffaOraria: campo.tariffaOraria,
       orariDisponibilita: campo.orariDisponibilita,
+      tipologia: campo.tipologia,
     );
     _campi[id] = created;
     return created;
