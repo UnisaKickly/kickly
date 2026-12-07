@@ -57,9 +57,9 @@ class DettaglioPartita extends ConsumerStatefulWidget {
   /// Crea il dettaglio RSVP usando l'entity e i metadati non inclusi in essa.
   const DettaglioPartita.rsvp({
     required Partita partita,
-    required Campo campo,
-    required double tariffaOraria,
-    required double quotaIndividuale,
+    required Campo? campo,
+    required double? tariffaOraria,
+    required double? quotaIndividuale,
     String? nomeLega,
     Key? key,
   }) : this._(
@@ -115,8 +115,9 @@ class DettaglioPartita extends ConsumerStatefulWidget {
   /// Restituisce la data e ora dalla Partita RSVP o dal riepilogo UI_PAR_3.
   DateTime get dataOra => _partita?.dataOra ?? _dataOraRiepilogo!;
 
-  /// Campo scelto per la partita.
-  final Campo campo;
+  /// Campo scelto per la partita. Nel dettaglio RSVP e' null se la partita non
+  /// ha una Prenotazione (KCK-403): il riepilogo di creazione lo valorizza sempre.
+  final Campo? campo;
 
   /// Tipologia per il riepilogo o per l'entity RSVP.
   final String? _tipologiaRiepilogo;
@@ -144,10 +145,12 @@ class DettaglioPartita extends ConsumerStatefulWidget {
   String? get giocatoreId => _partita?.giocatoreId ?? _giocatoreId;
 
   /// Tariffa oraria restituita da `richiediRiepilogo`.
-  final double tariffaOraria;
+  /// Null nel dettaglio RSVP di una partita senza Prenotazione (KCK-403).
+  final double? tariffaOraria;
 
   /// Quota individuale calcolata da `GestionePartitaControl`.
-  final double quotaIndividuale;
+  /// Null nel dettaglio RSVP di una partita senza Prenotazione (KCK-403).
+  final double? quotaIndividuale;
 
   /// Identificativo della Lega usato nel riepilogo di creazione, se presente.
   final String? legaId;
@@ -370,7 +373,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     try {
       final risultato = await widget.gestionePartitaControl!.finalizzaCreazione(
         dataOra: widget.dataOra,
-        campoId: widget.campo.id,
+        campoId: widget.campo!.id,
         tipologia: widget.tipologia,
         numPartecipantiRichiesti: widget.numPartecipantiRichiesti,
         privacy: widget.privacy!,
@@ -751,6 +754,11 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
     return tipologia.replaceFirst('vs', ' vs ');
   }
 
+  /// Importo del dettaglio RSVP: «Non disponibile» se la partita non ha una
+  /// Prenotazione (KCK-403), altrimenti in notazione italiana.
+  String _formattaDato(double? importo) =>
+      importo == null ? 'Non disponibile' : _formattaEuro(importo);
+
   /// Formattta gli importi restituiti dal Control in notazione italiana.
   String _formattaEuro(double importo) {
     return '€ ${importo.toStringAsFixed(2).replaceAll('.', ',')}';
@@ -808,7 +816,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                       ),
                       _rigaDettaglio(
                         'Campo',
-                        '${widget.campo.nome} · ${widget.campo.ubicazione}',
+                        '${widget.campo!.nome} · ${widget.campo!.ubicazione}',
                       ),
                       _rigaDettaglio(
                         'Formato',
@@ -839,7 +847,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                       const SizedBox(height: 12),
                       _rigaCosto(
                         'Tariffa del campo',
-                        _formattaEuro(widget.tariffaOraria),
+                        _formattaEuro(widget.tariffaOraria!),
                       ),
                       _rigaCosto(
                         'Divisa per',
@@ -857,7 +865,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                             ),
                           ),
                           Text(
-                            _formattaEuro(widget.quotaIndividuale),
+                            _formattaEuro(widget.quotaIndividuale!),
                             style: const TextStyle(
                               color: ColoriKickly.accento,
                               fontSize: 22,
@@ -991,15 +999,17 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
                     _rigaDettaglio('Quando', _formattaDataOra(widget.dataOra)),
                     _rigaDettaglio(
                       'Dove',
-                      '${widget.campo.nome} · ${widget.campo.ubicazione}',
+                      widget.campo == null
+                          ? 'Non disponibile'
+                          : '${widget.campo!.nome} · ${widget.campo!.ubicazione}',
                     ),
                     _rigaDettaglio(
                       'Costo del campo',
-                      _formattaEuro(widget.tariffaOraria),
+                      _formattaDato(widget.tariffaOraria),
                     ),
                     _rigaDettaglio(
                       'Quota a giocatore',
-                      _formattaEuro(widget.quotaIndividuale),
+                      _formattaDato(widget.quotaIndividuale),
                       ultimo: true,
                     ),
                   ],
@@ -1399,8 +1409,8 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       '/pagamento/${quota.id}/${partita.id}',
       extra: {
         'titoloPartita': 'Calcetto ${_formattaTipologia(partita.tipologia)}',
-        'nomeCampo': widget.campo.nome,
-        'costoCampo': widget.tariffaOraria,
+        'nomeCampo': widget.campo?.nome ?? 'Campo',
+        'costoCampo': widget.tariffaOraria ?? 0,
         'numPartecipanti': partita.numPartecipantiRichiesti,
       },
     );
