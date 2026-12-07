@@ -68,17 +68,18 @@ class ShellNavigazionePrincipale extends StatelessWidget {
       title: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(
-              color: ColoriKickly.accento,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: const Icon(
-              Icons.sports_soccer,
-              color: Colors.black,
-              size: 16,
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Image.asset(
+              'assets/images/logo_kickly.png',
+              width: 24,
+              height: 24,
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stackTrace) => const Icon(
+                Icons.sports_soccer,
+                color: Colors.black,
+                size: 16,
+              ),
             ),
           ),
           const SizedBox(width: 8),

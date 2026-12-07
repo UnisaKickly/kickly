@@ -40,16 +40,13 @@ void main() {
       description: 'Partita conclusa prevista da TC_4.1_1',
     );
 
-    await $.platform.mobile.enableAirplaneMode();
-    try {
+    await _senzaConnessione($, () async {
       await partita.tap();
       await $(find.byType(SnackBar)).waitUntilVisible();
       expect(find.textContaining('Problema di connessione'), findsOneWidget);
       expect(find.textContaining('riprova'), findsOneWidget);
       expect($(DettaglioPartita), findsNothing);
-    } finally {
-      await $.platform.mobile.disableAirplaneMode();
-    }
+    });
 
     expect(await scenario.votoDiDavide(), isNull);
   });
@@ -205,8 +202,7 @@ void main() {
     await _apriSezioneVoto($);
     await _selezionaGiocatore($, scenario.idPartecipazioneLuca);
 
-    await $.platform.mobile.enableAirplaneMode();
-    try {
+    await _senzaConnessione($, () async {
       await $(_chiaveConfermaVoto).tap();
       await $(_chiaveErroreVoto).scrollTo(
         view: find.byType(ListView),
@@ -216,9 +212,7 @@ void main() {
       expect($(_chiaveErroreVoto).text, contains('Problema di connessione'));
       expect($(_chiaveErroreVoto).text, contains('riprova'));
       expect($('Voto registrato'), findsNothing);
-    } finally {
-      await $.platform.mobile.disableAirplaneMode();
-    }
+    });
 
     expect(await scenario.votoDiDavide(), isNull);
   });
@@ -341,4 +335,31 @@ Future<void> _selezionaGiocatore(
     description: 'Partecipante della partita da votare',
   );
   await giocatore.tap();
+}
+
+/// Disattiva Wi-Fi e dati mobili con i comandi Patrol e li ripristina anche
+/// quando le asserzioni del blocco di test falliscono.
+Future<void> _senzaConnessione(
+  PatrolIntegrationTester $,
+  Future<void> Function() azione,
+) async {
+  bool wifiDisattivato = false;
+  bool datiMobiliDisattivati = false;
+  try {
+    await $.platform.mobile.disableWifi();
+    wifiDisattivato = true;
+    await $.platform.mobile.disableCellular();
+    datiMobiliDisattivati = true;
+    await azione();
+  } finally {
+    try {
+      if (datiMobiliDisattivati) {
+        await $.platform.mobile.enableCellular();
+      }
+    } finally {
+      if (wifiDisattivato) {
+        await $.platform.mobile.enableWifi();
+      }
+    }
+  }
 }

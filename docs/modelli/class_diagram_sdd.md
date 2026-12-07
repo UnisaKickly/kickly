@@ -19,7 +19,7 @@ classe partecipano all'associazione.
 | Giocatore (estende Account) | ruoloPreferitoInCampo: String, piedeDominante: String |
 | Notifica | tipo: String, messaggio: String, statoLettura: boolean, timestamp: Date |
 | DispositivoRegistrato | identificativo: String, primoAccesso: Date, ultimoAccesso: Date |
-| Campo | nome: String, ubicazione: String, tariffaOraria: float, orariDisponibilita: String |
+| Campo | nome: String, ubicazione: String, tariffaOraria: float, orariDisponibilita: String, tipologia: String [0..1] |
 | Lega | nome: String, tipologiaMatch: String, privacy: String, codiceInvito: String, scadenzaCodiceInvito: Date |
 | Partita | dataOra: Date, tipologia: String, privacy: String, numPartecipantiRichiesti: int, stato: String, linkCondivisione: String |
 | Prenotazione | intervallo: String, statoBlocco: String, scadenzaBlocco: Date, costoConcordato: float, quotaIndividuale: float, commissione: float, nettoGestore: float |
@@ -66,6 +66,8 @@ a realizzare il diagramma su Supabase senza aggiungere elementi al modello.
    CHECK; in Dart con costanti. Niente tipi enum nuovi. I valori si prendono dal
    RAD: per `Partita.stato` quelli dello statechart (es. Aperta, Completa,
    Conclusa, Annullata).
+   `Campo.tipologia` (KCK-395, D33) ha gli stessi valori di `Partita.tipologia`
+   ed e' facoltativa nel database per i campi creati prima di KCK-395.
 2. **`Account.password`** e' realizzata da Supabase Auth (`auth.users`, con
    hash): non e' una colonna delle tabelle pubbliche e l'entity Dart non la
    serializza. Il valore passa solo dalla GUI al Control di registrazione/login.

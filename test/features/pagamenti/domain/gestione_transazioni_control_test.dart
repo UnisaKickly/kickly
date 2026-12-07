@@ -11,6 +11,7 @@ import 'package:kickly/features/pagamenti/domain/gestione_transazioni_control.da
 import 'package:kickly/features/pagamenti/domain/gateway_pagamenti.dart';
 import 'package:kickly/features/pagamenti/domain/quota.dart';
 import 'package:kickly/features/pagamenti/domain/quota_repository.dart';
+import 'package:kickly/features/pagamenti/domain/transazione.dart';
 import 'package:kickly/features/pagamenti/domain/transazione_repository.dart';
 import 'package:kickly/core/errors/app_exception.dart';
 
@@ -287,6 +288,59 @@ void main() {
       verifyNever(() => quoteMock.registraVersamento(any()));
       verifyNever(() => quoteMock.updateStatoVersamento(any(), any()));
       verifyZeroInteractions(transazioniMock);
+    });
+
+    // Preparazione TCS: Giocatore autenticato nel riepilogo, partita Completa,
+    // quota da versare di 6 euro, termine alle 20:00, ora 15:00; dopo
+    // «Conferma e paga» la Checkout del fornitore rifiuta il pagamento (carta
+    // non autorizzata) e il webhook segna la transazione come fallita; il
+    // Giocatore rientra nell'app e il riepilogo verifica l'esito.
+    // Esito atteso TCS: mancato addebito segnalato, quota ancora non versata e
+    // nuovo tentativo possibile entro il termine (UC_PAG_1, E1; UI_PAG_4), non
+    // un generico "verifica esito".
+    test('tc_5_1_5_rientro_dalla_checkout_segnala_pagamento_fallito', () async {
+      when(() => gatewayMock.richiediPagamento(quotaId)).thenAnswer(
+        (_) async => const EsitoRichiestaPagamento(
+          stato: StatoRichiestaPagamento.avviato,
+          checkoutUrl: 'https://checkout.invalid/sessione',
+        ),
+      );
+
+      final richiesta = await controlMock.avviaPagamento(quotaId);
+
+      // Il webhook ha registrato il rifiuto del fornitore: l'unica
+      // transazione di pagamento della quota e' fallita.
+      when(() => transazioniMock.findByQuota(quotaId)).thenAnswer(
+        (_) async => const [
+          Transazione(
+            id: 'transazione-fallita',
+            quotaId: quotaId,
+            tipo: TipoTransazione.pagamento,
+            importo: 6,
+            stato: StatoTransazione.fallita,
+            riferimentoEsterno: 'cs_test_fallita',
+          ),
+        ],
+      );
+
+      final riepilogo = await controlMock.richiediRiepilogo(
+        quotaId,
+        partitaPagamentoId,
+        verificaEsito: true,
+      );
+
+      // Esito negativo segnalato alla GUI (UI_PAG_4).
+      expect(richiesta.checkoutUrl, 'https://checkout.invalid/sessione');
+      expect(riepilogo.ultimoPagamentoFallito, isTrue);
+      // Stato dopo l'operazione: quota ancora da versare, quindi il nuovo
+      // tentativo resta consentito, e quote mancanti invariate.
+      expect(riepilogo.quota.statoVersamento, StatoVersamento.daVersare);
+      expect(riepilogo.quoteMancanti, 3);
+      // Nessun addebito registrato dal client.
+      verify(() => gatewayMock.richiediPagamento(quotaId)).called(1);
+      verify(() => transazioniMock.findByQuota(quotaId)).called(1);
+      verifyNever(() => quoteMock.registraVersamento(any()));
+      verifyNever(() => quoteMock.updateStatoVersamento(any(), any()));
     });
 
     // Preparazione TCS: Giocatore autenticato nel riepilogo, partita Completa,

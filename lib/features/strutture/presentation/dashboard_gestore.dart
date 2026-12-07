@@ -16,7 +16,8 @@
 // - Prenotazioni e accrediti: DashboardGestore ->
 //   GestionePartitaControl.visualizzaPrenotazioniGestore e
 //   GestioneTransazioniControl.riepilogoAccrediti (ogni prenotazione e'
-//   abbinata al proprio accredito tramite `Transazione.prenotazioneId`);
+//   abbinata al proprio accredito tramite `Transazione.prenotazioneId`; la
+//   Boundary raggruppa per giorno le prossime nell'agenda, KCK-396);
 // - "Collega account": DashboardGestore ->
 //   GestioneTransazioniControl.avviaCollegamentoAccount -> GatewayPagamenti
 //   (Edge Function `pagamenti`, azione onboarding_gestore) -> URL aperto in
@@ -59,7 +60,8 @@ class DashboardGestore extends StatelessWidget {
     : _sezione = _Sezione.campi,
       campo = null;
 
-  /// Prenotazioni e accrediti (UI_GES_4): totali e movimenti.
+  /// Prenotazioni e accrediti (UI_GES_4): totali, agenda delle prossime
+  /// prenotazioni per giorno e movimenti.
   const DashboardGestore.accrediti({super.key})
     : _sezione = _Sezione.accrediti,
       campo = null;
@@ -126,6 +128,23 @@ const List<String> _nomiGiorni = [
   'Domenica',
 ];
 
+/// Nomi dei mesi, nell'ordine di `DateTime.month` (gennaio = 1). Servono
+/// all'agenda: l'app non ha la localizzazione italiana (niente `intl`).
+const List<String> _nomiMesi = [
+  'gennaio',
+  'febbraio',
+  'marzo',
+  'aprile',
+  'maggio',
+  'giugno',
+  'luglio',
+  'agosto',
+  'settembre',
+  'ottobre',
+  'novembre',
+  'dicembre',
+];
+
 /// Prenotazione di un campo del Gestore con inizio e fine dello slot, come la
 /// restituisce GestionePartitaControl.visualizzaPrenotazioniGestore.
 typedef _VocePrenotazione = ({
@@ -144,9 +163,47 @@ String _quando(DateTime inizio, {bool breve = false}) {
       '${_hhmm(locale.hour * 60 + locale.minute)}';
 }
 
+/// Ora locale di un istante come "HH:MM".
+String _orario(DateTime istante) {
+  final DateTime locale = istante.toLocal();
+  return _hhmm(locale.hour * 60 + locale.minute);
+}
+
 /// Durata dello slot in minuti.
 int _minuti(_VocePrenotazione voce) =>
     voce.fine.difference(voce.inizio).inMinutes;
+
+/// Giorno locale (a mezzanotte) di un istante, per raggruppare l'agenda.
+DateTime _giorno(DateTime istante) {
+  final DateTime locale = istante.toLocal();
+  return DateTime(locale.year, locale.month, locale.day);
+}
+
+/// Intestazione di un giorno dell'agenda: "Oggi", "Domani" oppure, per gli
+/// altri giorni, "Sabato 12 dicembre". [giorno] e [oggi] sono giorni locali
+/// a mezzanotte (vedi [_giorno]).
+String _etichettaGiorno(DateTime giorno, DateTime oggi) {
+  if (giorno == oggi) return 'Oggi';
+  if (giorno == DateTime(oggi.year, oggi.month, oggi.day + 1)) return 'Domani';
+  return '${_nomiGiorni[giorno.weekday - 1]} ${giorno.day} '
+      '${_nomiMesi[giorno.month - 1]}';
+}
+
+/// Raggruppa per giorno locale di inizio le prenotazioni dell'agenda,
+/// mantenendo l'ordine ricevuto (per inizio, da visualizzaPrenotazioniGestore).
+/// Uno slot iniziato prima di [oggi] e non ancora finito (a cavallo della
+/// mezzanotte) va sotto "Oggi", cosi' l'agenda non parte da un giorno passato.
+Map<DateTime, List<_VocePrenotazione>> _raggruppaPerGiorno(
+  List<_VocePrenotazione> voci,
+  DateTime oggi,
+) {
+  final Map<DateTime, List<_VocePrenotazione>> gruppi = {};
+  for (final _VocePrenotazione v in voci) {
+    final DateTime giorno = _giorno(v.inizio);
+    gruppi.putIfAbsent(giorno.isBefore(oggi) ? oggi : giorno, () => []).add(v);
+  }
+  return gruppi;
+}
 
 /// Etichetta dello stato del blocco della prenotazione (UI_GES_2).
 String _etichettaStato(String statoBlocco) => switch (statoBlocco) {
@@ -179,6 +236,13 @@ String _descriviOrari(GestioneCampiControl control, Campo campo) {
   return '$giorni, ${_hhmm(orari.aperturaMinuti)} – '
       '${_hhmm(orari.chiusuraMinuti)}';
 }
+
+/// Etichetta della tipologia di un campo, es. "5vs5" da `5v5`, come nel
+/// mock-up UI_GES_3 (stessa conversione del valore di FormCreazionePartita,
+/// che pero' mostra "5 vs 5"); "Tipo da definire" per i campi creati prima
+/// di KCK-395 (D33).
+String _descriviTipologia(String? tipologia) =>
+    tipologia == null ? 'Tipo da definire' : tipologia.replaceFirst('v', 'vs');
 
 /// Messaggio dell'errore da mostrare all'utente.
 String _messaggio(Object errore) =>
@@ -283,7 +347,21 @@ class _HomeState extends ConsumerState<_Home>
         _prenotazioni = prenotazioni;
         _movimenti = riepilogo.movimenti;
         _accreditato = riepilogo.totaleAccreditato;
-        _inAttesa = riepilogo.totaleInAttesa;
+        _inAttesa = prenotazioni
+            .where(
+              (_VocePrenotazione voce) =>
+                  voce.prenotazione.statoBlocco != StatoBlocco.liberato &&
+                  !riepilogo.movimenti.any(
+                    (Transazione movimento) =>
+                        movimento.prenotazioneId == voce.prenotazione.id &&
+                        movimento.stato == StatoTransazione.completata,
+                  ),
+            )
+            .fold<double>(
+              0,
+              (double totale, _VocePrenotazione voce) =>
+                  totale + voce.prenotazione.nettoGestore,
+            );
         _caricamento = false;
       });
     } on Object catch (errore) {
@@ -453,7 +531,8 @@ class _HomeState extends ConsumerState<_Home>
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
-                  '${c.nome} · ${_euro(c.tariffaOraria)}/ora · '
+                  '${c.nome} · ${_descriviTipologia(c.tipologia)} · '
+                  '${_euro(c.tariffaOraria)}/ora · '
                   '${_descriviOrari(campiControl, c)}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -644,7 +723,9 @@ class _ElencoCampiState extends ConsumerState<_ElencoCampi> {
                     key: Key('dashboard_gestore_campo_${c.id}'),
                     title: Text(c.nome),
                     subtitle: Text(
-                      '${c.ubicazione}\n${_euro(c.tariffaOraria)}/ora · '
+                      '${c.ubicazione}\n'
+                      '${_descriviTipologia(c.tipologia)} · '
+                      '${_euro(c.tariffaOraria)}/ora · '
                       '${_descriviOrari(control, c)}',
                     ),
                     isThreeLine: true,
@@ -690,8 +771,9 @@ class _ElencoCampiState extends ConsumerState<_ElencoCampi> {
 // Modulo del campo (UI_GES_3)
 // ---------------------------------------------------------------------------
 
-/// Modulo di creazione o modifica di un campo: nome, indirizzo, tariffa e
-/// disponibilita' settimanale (una fascia, come `Campo.orariDisponibilita`).
+/// Modulo di creazione o modifica di un campo: nome, indirizzo, tipo di campo
+/// (formato di gioco, D33), tariffa e disponibilita' settimanale (una fascia,
+/// come `Campo.orariDisponibilita`).
 class _ModuloCampo extends ConsumerStatefulWidget {
   const _ModuloCampo({required this.campo});
 
@@ -710,6 +792,10 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
   int _giornoFine = 7;
   int _apertura = 9 * 60;
   int _chiusura = 23 * 60;
+
+  /// Tipologia scelta (`5v5` ... `11v11`); null finche' il Gestore non la
+  /// sceglie, anche per i campi creati prima di KCK-395.
+  String? _tipologia;
   bool _salvataggio = false;
   String? _erroreGenerale;
   final Map<String, String> _erroriCampo = {};
@@ -721,6 +807,7 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
     if (campo != null) {
       _nome.text = campo.nome;
       _ubicazione.text = campo.ubicazione;
+      _tipologia = campo.tipologia;
       _tariffa.text = campo.tariffaOraria
           .toStringAsFixed(2)
           .replaceAll('.', ',');
@@ -777,6 +864,7 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
               aperturaMinuti: _apertura,
               chiusuraMinuti: _chiusura,
             ),
+            tipologia: _tipologia,
           );
       if (!mounted) return;
       context.pop();
@@ -797,6 +885,12 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
     final TimeOfDay? scelta = await showTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: attuale ~/ 60, minute: attuale % 60),
+      // Orari a 24 ore anche senza localizzazione italiana (come la
+      // creazione partita): "18:00" e non "6:00 PM".
+      builder: (BuildContext context, Widget? figlio) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: figlio!,
+      ),
     );
     if (!mounted || scelta == null) return;
     setState(() {
@@ -838,6 +932,15 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
                     _erroriCampo[DatiCampoNonValidiException.campoUbicazione],
               ),
             ),
+            const SizedBox(height: 12),
+            Text('Tipo di campo', style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 8),
+            _sceltaTipologia(),
+            if (_erroriCampo[DatiCampoNonValidiException.campoTipologia] !=
+                null)
+              _testoErrore(
+                _erroriCampo[DatiCampoNonValidiException.campoTipologia]!,
+              ),
             _titoloSezione(context, 'TARIFFA'),
             TextField(
               key: const Key('modulo_campo_tariffa'),
@@ -920,6 +1023,8 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
               _testoErrore(
                 _erroriCampo[DatiCampoNonValidiException.campoOrari]!,
               ),
+            const SizedBox(height: 12),
+            _riepilogoSettimana(context),
             if (_erroreGenerale != null)
               Padding(
                 padding: const EdgeInsets.only(top: 16),
@@ -950,6 +1055,55 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
     );
   }
 
+  /// Riepilogo della settimana, sul modello della card del mock-up UI_GES_3:
+  /// una riga per ognuno dei 7 giorni con la fascia di apertura o "Chiuso"
+  /// (il mock-up raggruppa i giorni e ha fasce diverse, escluse da D30).
+  ///
+  /// Si calcola dai valori scelti nel modulo (non da quelli salvati), cosi'
+  /// il Gestore vede subito l'effetto delle modifiche prima di salvare. Il
+  /// formato resta a una sola fascia (decisione G di KCK-313, D30): i giorni
+  /// fuori dall'intervallo Dal-Al sono chiusi. Se l'intervallo o la fascia non
+  /// sono validi il riepilogo non si mostra: l'errore lo da' gia' il Control
+  /// al salvataggio.
+  Widget _riepilogoSettimana(BuildContext context) {
+    if (_giornoInizio > _giornoFine || _apertura >= _chiusura) {
+      return const SizedBox.shrink();
+    }
+    final String fascia = '${_hhmm(_apertura)} – ${_hhmm(_chiusura)}';
+    return Card(
+      key: const Key('modulo_campo_riepilogo_settimana'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Column(
+          children: [
+            for (int g = 1; g <= 7; g++) ...[
+              if (g > 1) const Divider(height: 1, color: ColoriKickly.bordo),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      _nomiGiorni[g - 1],
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    if (g >= _giornoInizio && g <= _giornoFine)
+                      Text(fascia)
+                    else
+                      Text(
+                        'Chiuso',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   /// Menu a tendina con i sette giorni.
   Widget _sceltaGiorno(
     String etichetta,
@@ -970,6 +1124,44 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
     );
   }
 
+  /// Scelta singola della tipologia del campo (UI_GES_3, D33): un chip per
+  /// ognuno dei valori di `GestioneCampiControl.tipologieCampo`, con
+  /// l'etichetta nel formato "5vs5" dei casi d'uso.
+  Widget _sceltaTipologia() {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final String tipologia in GestioneCampiControl.tipologieCampo)
+          ChoiceChip(
+            key: Key('modulo_campo_tipologia_$tipologia'),
+            label: Text(_descriviTipologia(tipologia)),
+            selected: _tipologia == tipologia,
+            showCheckmark: false,
+            shape: const StadiumBorder(
+              side: BorderSide(color: ColoriKickly.bordo),
+            ),
+            backgroundColor: ColoriKickly.card,
+            selectedColor: ColoriKickly.accento,
+            labelStyle: TextStyle(
+              color: _tipologia == tipologia
+                  ? Colors.black
+                  : ColoriKickly.testo,
+              fontWeight: FontWeight.w700,
+            ),
+            onSelected: _salvataggio
+                ? null
+                : (bool selezionata) => setState(() {
+                    _tipologia = selezionata ? tipologia : null;
+                    _erroriCampo.remove(
+                      DatiCampoNonValidiException.campoTipologia,
+                    );
+                  }),
+          ),
+      ],
+    );
+  }
+
   /// Errore di validazione sotto un controllo.
   Widget _testoErrore(String messaggio) => Padding(
     padding: const EdgeInsets.only(left: 4, top: 6),
@@ -984,7 +1176,8 @@ class _ModuloCampoState extends ConsumerState<_ModuloCampo> {
 // Prenotazioni e accrediti (UI_GES_4)
 // ---------------------------------------------------------------------------
 
-/// Totali e movimenti degli accrediti del Gestore.
+/// Totali, agenda per giorno e movimenti degli accrediti del Gestore
+/// (KCK-396: l'agenda separa le prossime prenotazioni dai movimenti passati).
 class _Accrediti extends ConsumerStatefulWidget {
   const _Accrediti();
 
@@ -1041,6 +1234,57 @@ class _AccreditiState extends ConsumerState<_Accrediti>
     }
   }
 
+  /// Agenda personale del Gestore: le prossime prenotazioni raggruppate per
+  /// giorno ("Oggi", "Domani", "Sabato 12 dicembre"), ogni giorno con i suoi
+  /// slot in ordine di orario. Ogni slot usa la stessa riga dei movimenti
+  /// (stato dell'accredito e importo), con il solo orario nel titolo: cosi'
+  /// ogni prenotazione compare una volta sola, nell'agenda se deve ancora
+  /// finire e nei movimenti se e' passata o annullata. Solo presentazione: i
+  /// dati sono quelli di visualizzaPrenotazioniGestore e riepilogoAccrediti.
+  List<Widget> _agenda(
+    BuildContext context,
+    List<_VocePrenotazione> agenda,
+    List<Transazione> accrediti,
+    DateTime adesso,
+  ) {
+    if (agenda.isEmpty) {
+      return [
+        Text(
+          'Nessuna prenotazione in programma.',
+          key: const Key('dashboard_gestore_agenda_vuota'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ];
+    }
+    final DateTime oggi = _giorno(adesso);
+    return [
+      for (final MapEntry<DateTime, List<_VocePrenotazione>> gruppo
+          in _raggruppaPerGiorno(agenda, oggi).entries) ...[
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 6),
+          child: Text(
+            _etichettaGiorno(gruppo.key, oggi),
+            key: Key(
+              'dashboard_gestore_agenda_giorno_'
+              '${gruppo.key.year}'
+              '${gruppo.key.month.toString().padLeft(2, '0')}'
+              '${gruppo.key.day.toString().padLeft(2, '0')}',
+            ),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+        ),
+        for (final _VocePrenotazione v in gruppo.value)
+          _RigaPrenotazione(
+            voce: v,
+            accredito: accrediti
+                .where((Transazione t) => t.prenotazioneId == v.prenotazione.id)
+                .firstOrNull,
+            soloOrario: true,
+          ),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_errore != null) return _erroreConRiprova(_errore!, _carica);
@@ -1048,6 +1292,20 @@ class _AccreditiState extends ConsumerState<_Accrediti>
     if (movimenti == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    // Agenda: prenotazioni non ancora finite e non annullate, per inizio.
+    final DateTime adesso = DateTime.now();
+    final List<_VocePrenotazione> agenda = _prenotazioni
+        .where(
+          (_VocePrenotazione v) =>
+              v.prenotazione.statoBlocco != StatoBlocco.liberato &&
+              v.fine.isAfter(adesso),
+        )
+        .toList();
+    // Movimenti: le prenotazioni passate o annullate, dalla piu' recente.
+    // Quelle dell'agenda mostrano gia' il proprio accredito nella riga.
+    final List<_VocePrenotazione> prenotazioniMovimenti = _prenotazioni.reversed
+        .where((_VocePrenotazione v) => !agenda.contains(v))
+        .toList();
     return RefreshIndicator(
       onRefresh: _carica,
       child: ListView(
@@ -1093,8 +1351,13 @@ class _AccreditiState extends ConsumerState<_Accrediti>
               ),
             ),
           ),
+          KeyedSubtree(
+            key: const Key('dashboard_gestore_agenda'),
+            child: _titoloSezione(context, 'AGENDA'),
+          ),
+          ..._agenda(context, agenda, movimenti, adesso),
           _titoloSezione(context, 'MOVIMENTI RECENTI'),
-          if (movimenti.isEmpty && _prenotazioni.isEmpty)
+          if (movimenti.isEmpty && prenotazioniMovimenti.isEmpty)
             Text(
               'Nessun movimento per ora.',
               key: const Key('dashboard_gestore_nessun_movimento'),
@@ -1102,7 +1365,7 @@ class _AccreditiState extends ConsumerState<_Accrediti>
             )
           else ...[
             // Ogni prenotazione con il proprio accredito (dalla piu' recente).
-            for (final _VocePrenotazione v in _prenotazioni.reversed)
+            for (final _VocePrenotazione v in prenotazioniMovimenti)
               _RigaPrenotazione(
                 voce: v,
                 accredito: movimenti
@@ -1193,10 +1456,18 @@ class _CartaPrenotazione extends StatelessWidget {
 /// accredito) mostra "IN ATTESA" e il netto previsto; se lo slot e' liberato
 /// la prenotazione e' "ANNULLATA" a zero euro.
 class _RigaPrenotazione extends StatelessWidget {
-  const _RigaPrenotazione({required this.voce, this.accredito});
+  const _RigaPrenotazione({
+    required this.voce,
+    this.accredito,
+    this.soloOrario = false,
+  });
 
   final _VocePrenotazione voce;
   final Transazione? accredito;
+
+  /// Nell'agenda il giorno e' gia' nell'intestazione: il titolo mostra solo
+  /// l'orario di inizio e fine ("21:00 – 22:00 · Campo 2").
+  final bool soloOrario;
 
   @override
   Widget build(BuildContext context) {
@@ -1233,7 +1504,10 @@ class _RigaPrenotazione extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
         title: Text(
-          '${_quando(voce.inizio, breve: true)} · ${voce.campo.nome}',
+          soloOrario
+              ? '${_orario(voce.inizio)} – ${_orario(voce.fine)} · '
+                    '${voce.campo.nome}'
+              : '${_quando(voce.inizio, breve: true)} · ${voce.campo.nome}',
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         subtitle: Text(

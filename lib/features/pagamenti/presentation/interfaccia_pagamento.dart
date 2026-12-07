@@ -94,6 +94,7 @@ class _InterfacciaPagamentoState extends State<InterfacciaPagamento>
       final risultato = await widget.control.richiediRiepilogo(
         widget.quotaId,
         widget.partitaId,
+        verificaEsito: verificaEsito,
       );
       if (!mounted) {
         return;
@@ -101,14 +102,20 @@ class _InterfacciaPagamentoState extends State<InterfacciaPagamento>
 
       final bool versata =
           risultato.quota.statoVersamento == StatoVersamento.versata;
+      // Pagamento gia' registrato come fallito dal server: si segnala il
+      // mancato addebito e si consente un nuovo tentativo (UC_PAG_1 E1).
+      final bool fallito = !versata && risultato.ultimoPagamentoFallito;
       setState(() {
         _quota = risultato.quota;
         _quoteMancanti = risultato.quoteMancanti;
         _quotaVersata = versata;
         _caricamento = false;
-        _verificaEsitoNecessaria = verificaEsito && !versata;
-        _riprovaConsentito = false;
-        _errore = verificaEsito && !versata
+        _verificaEsitoNecessaria = verificaEsito && !versata && !fallito;
+        _riprovaConsentito = fallito;
+        _errore = fallito
+            ? 'Il pagamento non è andato a buon fine. Nessun importo è stato '
+                  'addebitato e la tua quota risulta ancora da versare.'
+            : verificaEsito && !versata
             ? 'Non abbiamo ancora ricevuto conferma. Verifica l’esito prima '
                   'di riprovare.'
             : null;

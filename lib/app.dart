@@ -63,6 +63,7 @@ class _KicklyAppState extends State<KicklyApp> {
       debugShowCheckedModeBanner: false,
       theme: TemaKickly.crea(),
       routerConfig: _appRouter.router,
+      builder: TemaKickly.limitaScalaTesto,
     );
   }
 }
@@ -103,7 +104,14 @@ class SchermataIniziale extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.sports_soccer, size: 72),
+                      Image.asset(
+                        'assets/images/logo_kickly.png',
+                        width: 72,
+                        height: 72,
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stackTrace) =>
+                            const Icon(Icons.sports_soccer, size: 72),
+                      ),
                       const SizedBox(height: 16),
                       Text('Ciao da Kickly!', style: textTheme.headlineMedium),
                       const SizedBox(height: 8),
