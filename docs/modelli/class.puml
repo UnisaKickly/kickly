@@ -39,12 +39,13 @@ class DispositivoRegistrato {
   - ultimoAccesso: Date
 }
 
-' Descrive una struttura sportiva gestita e i suoi orari disponibili.
+' Descrive un campo sportivo del Gestore: formato di gioco, tariffa e orari disponibili.
 class Campo {
   - nome: String
   - ubicazione: String
   - tariffaOraria: float
   - orariDisponibilita: String
+  - tipologia: String [0..1]
 }
 
 ' Raccoglie i dati di una lega e del relativo invito.
