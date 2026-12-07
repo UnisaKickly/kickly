@@ -1087,47 +1087,55 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
           ],
         ),
       ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: rsvpDisattivato
-                      ? null
-                      : () => _inviaRisposta(conferma: false),
-                  child: _invioRsvpInCorso && _confermaInCorso == false
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2.5),
-                        )
-                      : const Text('Non ci sono'),
+      // Su una partita annullata non c'e' piu' nulla a cui rispondere: i
+      // pulsanti RSVP spariscono invece di restare disattivati (KCK-399).
+      bottomNavigationBar: _partitaAnnullata
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: rsvpDisattivato
+                            ? null
+                            : () => _inviaRisposta(conferma: false),
+                        child: _invioRsvpInCorso && _confermaInCorso == false
+                            ? const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                ),
+                              )
+                            : const Text('Non ci sono'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: rsvpDisattivato
+                            ? null
+                            : () => _inviaRisposta(conferma: true),
+                        child: _invioRsvpInCorso && _confermaInCorso == true
+                            ? SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onPrimary,
+                                ),
+                              )
+                            : const Text('Ci sono'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton(
-                  onPressed: rsvpDisattivato
-                      ? null
-                      : () => _inviaRisposta(conferma: true),
-                  child: _invioRsvpInCorso && _confermaInCorso == true
-                      ? SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: Theme.of(context).colorScheme.onPrimary,
-                          ),
-                        )
-                      : const Text('Ci sono'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+            ),
     );
   }
 
