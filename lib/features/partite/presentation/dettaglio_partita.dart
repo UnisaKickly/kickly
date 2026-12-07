@@ -488,8 +488,8 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       context: context,
       builder: (BuildContext contestoDialog) => AlertDialog(
         content: const Text(
-          "Annullare la partita? Lo slot verra' liberato e le eventuali quote "
-          "versate saranno rimborsate. L'operazione non si puo' annullare.",
+          'Annullare la partita? Lo slot verrà liberato e le eventuali quote '
+          "versate saranno rimborsate. L'operazione non si può annullare.",
         ),
         actions: [
           TextButton(
@@ -547,7 +547,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       setState(() {
         _annullataInQuestaSchermata = true;
         _erroreAnnullamento =
-            "Partita annullata, ma il rimborso delle quote non e' riuscito: "
+            'Partita annullata, ma il rimborso delle quote non è riuscito: '
             'contatta il supporto.';
       });
     } on AppException catch (errore) {
@@ -1076,7 +1076,7 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
               const Padding(
                 padding: EdgeInsets.only(top: 12),
                 child: Text(
-                  "Le risposte sono chiuse: la partita non accetta piu' "
+                  'Le risposte sono chiuse: la partita non accetta più '
                   'conferme o ritiri.',
                   key: Key('dettaglio_partita_risposte_chiuse'),
                   style: TextStyle(color: ColoriKickly.testoSecondario),

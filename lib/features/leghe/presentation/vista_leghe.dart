@@ -110,7 +110,7 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
     } on AppException catch (errore) {
       _mostraErrore(errore.message);
     } on Object {
-      _mostraErrore('Si e\' verificato un errore. Riprova.');
+      _mostraErrore('Si è verificato un errore. Riprova.');
     }
   }
 
@@ -168,7 +168,7 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
     } on AppException catch (errore) {
       _mostraErrorePubbliche(numero, errore.message);
     } on Object {
-      _mostraErrorePubbliche(numero, 'Si e\' verificato un errore. Riprova.');
+      _mostraErrorePubbliche(numero, 'Si è verificato un errore. Riprova.');
     }
   }
 
@@ -206,7 +206,7 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
       _mostraAvviso(errore.message);
       return;
     } on Object {
-      _mostraAvviso('Si e\' verificato un errore. Riprova.');
+      _mostraAvviso('Si è verificato un errore. Riprova.');
       return;
     }
     if (!mounted) return;
