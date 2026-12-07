@@ -82,6 +82,23 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     return DateTime(adesso.year, adesso.month, adesso.day);
   }
 
+  /// Converte la tipologia selezionata nel formato persistito da Supabase.
+  String? get _tipologiaDb {
+    final String? tipologia = _tipologia;
+    if (tipologia == null) return null;
+    final String valore = tipologia.replaceFirst('vs', 'v');
+    return TipologiaPartita.valori.contains(valore) ? valore : null;
+  }
+
+  /// Restituisce i soli campi con tipologia esattamente uguale a quella scelta.
+  List<Campo> get _campiCompatibili {
+    final String? tipologiaDb = _tipologiaDb;
+    if (tipologiaDb == null) return const [];
+    return widget.campi
+        .where((Campo campo) => campo.tipologia == tipologiaDb)
+        .toList();
+  }
+
   /// Rilegge dal Control gli orari liberi del campo e del giorno correnti.
   /// Va chiamato quando cambiano campo o giorno e dopo uno slot occupato.
   void _aggiornaSlotLiberi() {
@@ -127,7 +144,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     try {
       final riepilogo = await widget.gestionePartitaControl.richiediRiepilogo(
         dataOra: _dataOra,
-        campoId: _campo?.id,
+        campo: _campo,
         tipologia: _tipologia,
         numPartecipantiRichiesti: _numPartecipantiRichiesti,
         privacy: _privacy,
@@ -369,11 +386,13 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                   _selezionePrivacy(testo),
                   if (_erroreSlot != null) _messaggioSlot(),
                   if (_erroreGenerale != null) _messaggioGenerale(),
-                  if (widget.campi.isEmpty)
+                  if (_campiCompatibili.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 16),
                       child: Text(
-                        'Nessun campo disponibile al momento.',
+                        _tipologia == null
+                            ? 'Seleziona una tipologia per vedere i campi disponibili.'
+                            : 'Nessun campo disponibile per la tipologia selezionata.',
                         style: const TextStyle(color: ColoriKickly.errore),
                       ),
                     ),
@@ -422,7 +441,10 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
               ),
               const SizedBox(height: 8),
               FilledButton(
-                onPressed: _caricamento || widget.campi.isEmpty
+                onPressed:
+                    _caricamento ||
+                        widget.campi.isEmpty ||
+                        (_tipologia != null && _campiCompatibili.isEmpty)
                     ? null
                     : _richiediRiepilogo,
                 child: _caricamento
@@ -476,8 +498,18 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
             onSelected: _caricamento
                 ? null
                 : (bool selezionata) {
+                    final String? nuovaTipologiaDb = selezionata
+                        ? tipologia.replaceFirst('vs', 'v')
+                        : null;
+                    final bool resetCampo =
+                        _campo != null && _campo!.tipologia != nuovaTipologiaDb;
                     setState(() {
                       _tipologia = selezionata ? tipologia : null;
+                      if (resetCampo) {
+                        _campo = null;
+                        _ora = null;
+                        _aggiornaSlotLiberi();
+                      }
                       if (selezionata) {
                         // Il numero passa al minimo della tipologia (D7: 2n,
                         // es. 14 per il 7vs7): altrimenti resterebbe 10 e il
@@ -567,13 +599,15 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
           initialValue: _campo,
           isExpanded: true,
           decoration: InputDecoration(
-            hintText: widget.campi.isEmpty
-                ? 'Nessun campo disponibile'
+            hintText: _tipologia == null
+                ? 'Seleziona prima una tipologia'
+                : _campiCompatibili.isEmpty
+                ? 'Nessun campo per questa tipologia'
                 : 'Seleziona un campo',
             errorText: _erroreCampo,
           ),
           items: [
-            for (final Campo campo in widget.campi)
+            for (final Campo campo in _campiCompatibili)
               DropdownMenuItem<Campo>(
                 value: campo,
                 child: Text(
@@ -582,7 +616,8 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                 ),
               ),
           ],
-          onChanged: _caricamento || widget.campi.isEmpty
+          onChanged:
+              _caricamento || _tipologia == null || _campiCompatibili.isEmpty
               ? null
               : (Campo? campo) {
                   setState(() {
