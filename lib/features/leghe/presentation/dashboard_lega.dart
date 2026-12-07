@@ -4,6 +4,11 @@
 // .visualizzaDashboardLega -> LegaRepository e GestionePartitaControl;
 // per creare una partita: DashboardLega -> GestioneCampiControl
 // .visualizzaCampi -> FormCreazionePartita.
+// Per aprire una partita della lega (prossimo match o storico) non c'e' un
+// sequence diagram: DashboardLega -> GestionePartitaControl
+// .visualizzaDettaglioPartita -> PartitaRepository, PrenotazioneRepository e
+// GestioneCampiControl -> DettaglioPartita, da cui il membro risponde all'RSVP
+// (UC_PAR_2). E' lo stesso percorso della Dashboard delle partite.
 // Non usa dati statici o l'extra della rotta come fonte della dashboard.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -64,6 +69,10 @@ class _DashboardLegaState extends ConsumerState<DashboardLega> {
   String? _erroreCreazione;
   bool _rigenerazioneInvitoInCorso = false;
   String? _erroreRigenerazioneInvito;
+
+  /// Id della partita di cui si sta leggendo il dettaglio (blocca il doppio
+  /// tocco), null se nessuna.
+  String? _partitaInApertura;
 
   @override
   /// Carica i dati autorevoli della Lega all'apertura della schermata.
@@ -473,22 +482,31 @@ class _DashboardLegaState extends ConsumerState<DashboardLega> {
             const SizedBox(height: 16),
             if (prossima == null)
               const Center(child: Text('Nessuna partita in programma'))
-            else ...[
-              Center(
-                child: Text(
-                  _formattaDataOra(prossima.dataOra),
-                  textAlign: TextAlign.center,
+            else
+              _voceApribile(
+                prossima,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    children: [
+                      Center(
+                        child: Text(
+                          _formattaDataOra(prossima.dataOra),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Center(
+                        child: Text(
+                          prossima.tipologia.replaceFirst('v', 'vs'),
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 4),
-              Center(
-                child: Text(
-                  prossima.tipologia.replaceFirst('v', 'vs'),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-            ],
           ],
         ),
       ),
@@ -509,19 +527,79 @@ class _DashboardLegaState extends ConsumerState<DashboardLega> {
               const Text('Nessuna partita conclusa')
             else
               for (final Partita partita in storico)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(_formattaDataOra(partita.dataOra))),
-                      Text(partita.tipologia.replaceFirst('v', 'vs')),
-                    ],
+                _voceApribile(
+                  partita,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(_formattaDataOra(partita.dataOra)),
+                        ),
+                        Text(partita.tipologia.replaceFirst('v', 'vs')),
+                      ],
+                    ),
                   ),
                 ),
           ],
         ),
       ),
     );
+  }
+
+  /// Rende toccabile la voce di una partita della lega per aprirne il
+  /// dettaglio (UI_PAR_4), dove il membro conferma o ritira la presenza.
+  ///
+  /// Mentre un dettaglio si sta aprendo le voci non rispondono al tocco, cosi'
+  /// un doppio tocco non apre due schermate.
+  Widget _voceApribile(Partita partita, {required Widget child}) {
+    return InkWell(
+      key: Key('dashboard_lega_partita_${partita.id}'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: _partitaInApertura == null ? () => _apriPartita(partita) : null,
+      child: child,
+    );
+  }
+
+  /// Apre il dettaglio della partita scelta, come la Dashboard delle partite.
+  ///
+  /// Il Control rilegge partita, prenotazione e campo (lo stato mostrato qui
+  /// puo' essere vecchio); al ritorno la dashboard si ricarica perche'
+  /// l'RSVP puo' aver cambiato lo stato della partita. Gli errori del Control
+  /// compaiono in uno SnackBar e la voce torna toccabile.
+  Future<void> _apriPartita(Partita partita) async {
+    if (_partitaInApertura != null) return;
+    setState(() => _partitaInApertura = partita.id);
+    try {
+      final dati = await ref
+          .read(gestionePartitaControlProvider)
+          .visualizzaDettaglioPartita(partita.id);
+      if (!mounted) return;
+      setState(() => _partitaInApertura = null);
+      await context.push<Object?>(
+        '/partite/${dati.partita.id}',
+        extra: <String, Object?>{
+          'partita': dati.partita,
+          'campo': dati.campo,
+          'tariffaOraria': dati.tariffaOraria,
+          'quotaIndividuale': dati.quotaIndividuale,
+          'nomeLega': _dati?.lega.nome,
+        },
+      );
+      if (mounted) await _caricaDashboard();
+    } on AppException catch (errore) {
+      _avvisaErroreApertura(errore.message);
+    } on Object {
+      _avvisaErroreApertura(AppException.unexpected().message);
+    }
+  }
+
+  /// Avvisa che il dettaglio non si e' aperto e rimette le voci utilizzabili.
+  void _avvisaErroreApertura(String messaggio) {
+    if (!mounted) return;
+    setState(() => _partitaInApertura = null);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(messaggio)));
   }
 
   /// Formatta data e ora della partita tramite le localizzazioni Flutter.
@@ -591,6 +669,8 @@ class _DashboardLegaState extends ConsumerState<DashboardLega> {
           'nomeLega': dati.lega.nome,
         },
       );
+      // Al ritorno dalla creazione la nuova partita compare in PROSSIMO MATCH.
+      if (mounted) await _caricaDashboard();
     } on AppException catch (errore) {
       _mostraErroreCreazione(errore.message);
     } finally {
