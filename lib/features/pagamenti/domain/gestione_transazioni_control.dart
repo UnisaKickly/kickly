@@ -151,15 +151,50 @@ class GestioneTransazioniControl {
   /// scrittura o conferma del pagamento. La GUI la richiama anche al ritorno
   /// dalla Checkout, quando il webhook ha gia' registrato il versamento
   /// (UC_PAG_1, passo 6, TC_5.1_7).
-  Future<({Quota quota, int quoteMancanti})> richiediRiepilogo(
+  ///
+  /// Con [verificaEsito] (rientro dalla Checkout) e quota ancora da versare
+  /// legge anche le Transazioni della quota: se il webhook ha gia' registrato
+  /// il pagamento come fallito, `ultimoPagamentoFallito` e' vero e la GUI
+  /// segnala il mancato addebito con un nuovo tentativo (UC_PAG_1 E1,
+  /// TC_5.1_5) invece di invitare a verificare l'esito (E2, TC_5.1_6).
+  /// Al primo caricamento la lettura non serve e non viene fatta.
+  Future<({Quota quota, int quoteMancanti, bool ultimoPagamentoFallito})>
+  richiediRiepilogo(
     String quotaId,
-    String partitaId,
-  ) async {
+    String partitaId, {
+    bool verificaEsito = false,
+  }) async {
     final quota = await _leggiQuota(quotaId);
     final quoteMancanti = await quotaRepository.countDaVersareByPartita(
       partitaId,
     );
-    return (quota: quota, quoteMancanti: quoteMancanti);
+    final bool ultimoPagamentoFallito =
+        verificaEsito &&
+        quota.statoVersamento == StatoVersamento.daVersare &&
+        _ultimoPagamentoFallito(
+          await transazioneRepository.findByQuota(quotaId),
+        );
+    return (
+      quota: quota,
+      quoteMancanti: quoteMancanti,
+      ultimoPagamentoFallito: ultimoPagamentoFallito,
+    );
+  }
+
+  /// Dice se l'ultimo tentativo di pagamento della quota e' fallito.
+  ///
+  /// Il server tiene al massimo un pagamento non fallito per quota (D27): se
+  /// non ce n'e' uno `in_attesa` o `completata` ma almeno uno e' `fallita`,
+  /// l'ultimo tentativo non e' andato a buon fine e nessun importo e' stato
+  /// addebitato. Con un pagamento ancora `in_attesa` l'esito non e' noto.
+  bool _ultimoPagamentoFallito(List<Transazione> transazioni) {
+    final pagamenti = transazioni.where(
+      (transazione) => transazione.tipo == TipoTransazione.pagamento,
+    );
+    return pagamenti.isNotEmpty &&
+        pagamenti.every(
+          (transazione) => transazione.stato == StatoTransazione.fallita,
+        );
   }
 
   /// Restituisce la quota del Giocatore per la partita, o null se non ne ha
