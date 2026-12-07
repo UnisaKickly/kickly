@@ -63,6 +63,7 @@ class _KicklyAppState extends State<KicklyApp> {
       debugShowCheckedModeBanner: false,
       theme: TemaKickly.crea(),
       routerConfig: _appRouter.router,
+      builder: TemaKickly.limitaScalaTesto,
     );
   }
 }
