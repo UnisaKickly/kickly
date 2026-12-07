@@ -396,16 +396,285 @@ solo su macOS.
 
 ## 9. Avvio dell'app
 
-TODO
+### 9.1 Web
+
+1. Dalla radice del repository verifica che Chrome sia riconosciuto da Flutter:
+
+   ```bash
+   flutter devices
+   ```
+
+2. Avvia l'app Web con la configurazione locale:
+
+   ```bash
+   flutter run -d chrome --dart-define-from-file=config.json
+   ```
+
+### 9.2 Android
+
+1. Avvia un emulatore Android oppure collega un dispositivo fisico con il debug
+   USB attivo.
+2. Verifica che il dispositivo sia riconosciuto:
+
+   ```bash
+   flutter devices
+   ```
+
+3. Avvia l'app:
+
+   ```bash
+   flutter run --dart-define-from-file=config.json
+   ```
+
+### 9.3 iOS
+
+L'esecuzione per iOS è disponibile esclusivamente su macOS con Xcode
+installato. Avvia il simulatore iOS e poi l'app:
+
+1. Apri il simulatore:
+
+   ```bash
+   open -a Simulator
+   ```
+
+2. Avvia l'app con la configurazione locale:
+
+   ```bash
+   flutter run --dart-define-from-file=config.json
+   ```
 
 ## 10. Risoluzione dei problemi comuni
 
-TODO
+### 10.1 Configurazione Supabase mancante
+
+Se `config.json` non esiste oppure il comando di avvio non include
+`--dart-define-from-file=config.json`, l'app non riceve i valori necessari e
+può mostrare un errore di configurazione mancante o di inizializzazione del
+client Supabase.
+
+1. Dalla radice del repository verifica che `config.json` esista e contenga
+   `SUPABASE_URL` e `SUPABASE_ANON_KEY`.
+2. Se manca, ricrealo copiando `config.example.json` come descritto nella
+   sezione 4.
+3. Riavvia l'app includendo `--dart-define-from-file=config.json`.
+
+### 10.2 Docker o Supabase locale non avviato
+
+Un daemon Docker fermo impedisce l'avvio dei servizi locali. Se Supabase non è
+attivo, l'app può anche fallire la connessione all'API locale su
+`127.0.0.1:54321`.
+
+1. Avvia Docker Desktop e verifica che `docker info` termini senza errori.
+2. Avvia Supabase dalla radice del repository:
+
+   ```bash
+   supabase start
+   ```
+
+3. Controlla lo stato dei servizi con `supabase status`, quindi riprova ad
+   avviare l'app.
+
+### 10.3 Migration remote fuori ordine o deploy fallito
+
+Il deploy può fallire se una nuova migration in `supabase/migrations/` ha un
+timestamp precedente a quello delle migration già presenti sul database remoto.
+
+1. Verifica lo stato locale e remoto delle migration:
+
+   ```bash
+   supabase migration list --remote
+   ```
+
+2. Se una migration nuova ha un timestamp non successivo a quelle già applicate,
+   non modificare migration già applicate e non correggere la cronologia con
+   `supabase migration repair`. Crea invece una migration con timestamp attuale:
+
+   ```bash
+   supabase migration new <nome>
+   ```
+
+   Inserisci nella nuova migration la correzione necessaria. Se la PR contiene
+   già il file fuori ordine, sostituisci quel file non ancora applicato con
+   quello nuovo nella stessa PR.
+3. Verifica l'anteprima e poi riprova il deploy:
+
+   ```bash
+   supabase db push --remote --dry-run
+   supabase db push --remote
+   ```
+
+   Se lo stato remoto non è chiaro, fermati e chiedi al referente del database:
+   non usare comandi di repair o reset sul database remoto.
+
+### 10.4 Webhook Stripe rifiutato o Edge Function bloccata
+
+Se il webhook riceve HTTP `401`, verifica che la funzione `pagamenti` sia
+pubblicata senza verifica JWT del gateway e che la configurazione corrisponda
+al webhook Stripe. Se la funzione non parte, l'errore può dipendere da secrets
+mancanti o da un errore runtime Deno.
+
+1. Per `pagamenti`, verifica che
+   [`supabase/config.toml`](../../supabase/config.toml) contenga
+   `verify_jwt = false` nella sezione `[functions.pagamenti]`; in alternativa,
+   pubblicala con `--no-verify-jwt` come descritto nella sezione 6.
+2. Controlla che il secret `STRIPE_WEBHOOK_SECRET` corrisponda al signing
+   secret dell'endpoint Stripe e che le altre variabili richieste siano state
+   configurate nel progetto remoto. Non inserire i loro valori nei log o nei
+   ticket.
+3. Se la funzione resta bloccata all'avvio, leggi i log dell'Edge Function e
+   correggi gli errori di configurazione o runtime Deno. Per riprodurre
+   localmente `pagamenti`, avviala con un file env conservato fuori dal
+   repository:
+
+   ```bash
+   supabase functions serve pagamenti --env-file <percorso-file-env>
+   ```
 
 ## 11. Esecuzione dei test
 
-TODO
+### 11.1 Test Flutter
+
+1. Dalla radice del repository esegui i test Flutter:
+
+   ```bash
+   flutter test
+   ```
+
+2. Per generare anche la coverage locale, esegui:
+
+   ```bash
+   flutter test --coverage
+   ```
+
+   Il report viene scritto in `coverage/lcov.info`. Il README cita una soglia
+   minima del 75%, ma il workflow CI attuale esegue `flutter test` e non misura
+   la coverage.
+
+### 11.2 Test Deno delle Edge Functions
+
+1. Per eseguire i test di `pagamenti`:
+
+   ```bash
+   deno test --allow-env --allow-net supabase/functions/pagamenti
+   ```
+
+2. Per eseguire i test con la stessa forma usata dalla CI, ripeti il comando
+   per ciascuna funzione:
+
+   ```bash
+   deno test --permit-no-files --allow-env --allow-net supabase/functions/<nome>
+   ```
+
+   Nel repository le funzioni sono `pagamenti` e `rsvp`.
+
+### 11.3 Test database e RLS
+
+1. Avvia Supabase in locale e applica migration e seed:
+
+   ```bash
+   supabase start
+   supabase db reset
+   ```
+
+2. Esegui i test SQL:
+
+   ```bash
+   supabase test db
+   ```
+
+   In [`supabase/tests/`](../../supabase/tests/) sono presenti 11 file di test
+   SQL: `adesione_lega_con_codice_test.sql`, `crea_lega_test.sql`,
+   `letture_e_importi_test.sql`, `membri_lega_test.sql`,
+   `realtime_partecipazione_test.sql`, `rls_ab_test.sql`,
+   `rls_attiva_test.sql`, `rls_c_test.sql`, `rsvp_atomico_test.sql`,
+   `schema_b_test.sql` e `schema_c_test.sql`.
+
+3. I test RLS dedicati sono `rls_attiva_test.sql` (verifica che ogni tabella
+   `public` abbia la RLS attiva), `rls_ab_test.sql` e `rls_c_test.sql` (verifica
+   le policy di accesso e le operazioni consentite ai diversi utenti).
 
 ## 12. Pipeline CI/CD
 
-TODO
+### 12.1 Integrazione continua (CI)
+
+La CI è definita in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
+Si avvia sulle pull request verso `develop` o `main` (apertura, aggiornamento,
+riapertura o passaggio da Draft a pronta), sui push a `develop` o `main` e
+manualmente tramite `workflow_dispatch`.
+
+I job sono:
+
+- `branch-name`: controlla il nome del branch nelle pull request.
+- `agentic-checks`: verifica DG9 e produce avvisi su test o dipendenze
+  modificati; aggiunge il riepilogo di tracciabilità dei test case.
+- `analyze-and-test`: prepara Flutter e controlla formattazione, analisi
+  statica e test.
+- `build-web`: dopo i test, compila l'app Web in modalità release.
+- `build-android`: sui push o avvii manuali prepara Java e Flutter e compila
+  un APK debug.
+- `changes`: rileva se il lavoro ha modificato `supabase/`.
+- `supabase`: se ci sono modifiche Supabase, controlla le migration, avvia il
+  database locale ed esegue i test database e Deno previsti.
+
+### 12.2 Deploy Supabase e rilascio continuo (CD)
+
+Il deploy del backend è gestito da
+[`.github/workflows/db-deploy.yml`](../../.github/workflows/db-deploy.yml):
+
+1. Su un push a `develop` che modifica migration o Edge Functions, collega il
+   progetto e mostra l'anteprima delle migration.
+2. Se l'anteprima riesce, applica le migration con
+   `supabase db push --remote --yes` e pubblica le Edge Functions.
+3. Un avvio manuale parte in modalità anteprima; l'applicazione effettiva
+   richiede di selezionare l'opzione `applica`.
+
+La CD è definita in [`.github/workflows/cd.yml`](../../.github/workflows/cd.yml)
+e si avvia sui push a `main` o manualmente:
+
+- `build-web` prepara Flutter, compila il sito e carica l'artifact per Pages.
+- `deploy-web` pubblica l'app su GitHub Pages.
+- `build-android` compila e carica l'APK Android come artifact.
+- `release` crea una GitHub Release con l'APK allegato.
+
+### 12.3 Come leggere una CI rossa
+
+1. Nella pull request apri **Checks**, seleziona il workflow CI e poi il job e
+   lo step falliti. Leggi il messaggio d'errore per individuare il controllo da
+   riprodurre.
+2. Se fallisce la formattazione, controlla in locale senza modificare i file:
+
+   ```bash
+   dart format --output=none --set-exit-if-changed .
+   ```
+
+   Se necessario, formatta e poi ripeti il controllo:
+
+   ```bash
+   dart format .
+   ```
+
+3. Per riprodurre l'analisi statica e i test Flutter:
+
+   ```bash
+   flutter analyze
+   flutter test
+   ```
+
+4. Se la CI segnala errori di migration o test RLS, avvia Supabase locale,
+   ricrea il database e ripeti i test:
+
+   ```bash
+   supabase start
+   supabase db reset && supabase test db
+   ```
+
+5. Se fallisce il job Deno, esegui i test delle funzioni:
+
+   ```bash
+   deno test --permit-no-files --allow-env --allow-net supabase/functions/pagamenti
+   deno test --permit-no-files --allow-env --allow-net supabase/functions/rsvp
+   ```
+
+6. Dopo aver corretto il problema, fai push sullo stesso branch: la CI riparte
+   automaticamente. Per un errore di deploy remoto, consulta i log del workflow
+   Deploy Supabase e non eseguire `supabase db reset` sul database remoto.
