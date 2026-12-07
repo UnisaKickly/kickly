@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:kickly/core/provider/gestione_lega_provider.dart';
 import 'package:kickly/core/provider/gestione_partecipazione_provider.dart';
 import 'package:kickly/core/provider/gestione_partita_provider.dart';
@@ -120,6 +121,100 @@ void main() {
       terminePerRispettoAdOra: const Duration(hours: 5),
     );
 
+    expect(find.text('Quota già versata'), findsOneWidget);
+    expect(find.text('Paga la quota'), findsNothing);
+  });
+
+  // TC_5.1_7: tornando dal pagamento il dettaglio rilegge la quota dal Control.
+  testWidgets('tc_5_1_7_dettaglio_aggiorna_quota_al_ritorno_dal_pagamento', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final partita = Partita(
+      id: 'partita-1',
+      giocatoreId: 'altro-giocatore',
+      dataOra: DateTime.now().add(const Duration(days: 2)),
+      tipologia: TipologiaPartita.cinqueVsCinque,
+      privacy: PrivacyPartita.pubblica,
+      numPartecipantiRichiesti: 10,
+      stato: StatoPartita.completa,
+    );
+    String statoVersamento = StatoVersamento.daVersare;
+    int lettureQuota = 0;
+    when(
+      () => transazioniControl.leggiQuotaGiocatore(
+        partitaId: any(named: 'partitaId'),
+        idGiocatore: any(named: 'idGiocatore'),
+      ),
+    ).thenAnswer((_) async {
+      lettureQuota++;
+      return Quota(
+        id: 'quota-1',
+        partecipazioneId: 'partecipazione-1',
+        importo: 6,
+        statoVersamento: statoVersamento,
+        termineVersamento: DateTime.now().add(const Duration(hours: 5)),
+      );
+    });
+
+    final router = GoRouter(
+      initialLocation: '/partite/partita-1',
+      routes: [
+        GoRoute(
+          path: '/partite/:partitaId',
+          builder: (context, state) => DettaglioPartita.rsvp(
+            partita: partita,
+            campo: campo,
+            tariffaOraria: 60,
+            quotaIndividuale: 6,
+          ),
+        ),
+        GoRoute(
+          path: '/pagamento/:quotaId/:partitaId',
+          builder: (context, state) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                key: const Key('test_conferma_pagamento'),
+                onPressed: () {
+                  statoVersamento = StatoVersamento.versata;
+                  context.pop();
+                },
+                child: const Text('Conferma pagamento simulata'),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          gestionePartitaControlProvider.overrideWithValue(partitaControl),
+          gestionePartecipazioneControlProvider.overrideWithValue(
+            partecipazioneControl,
+          ),
+          gestioneTransazioniControlProvider.overrideWithValue(
+            transazioniControl,
+          ),
+          idGiocatoreAutenticatoProvider.overrideWithValue(() => idGiocatore),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Paga la quota'), findsOneWidget);
+    await tester.tap(find.text('Paga la quota'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('test_conferma_pagamento')));
+    await tester.pumpAndSettle();
+
+    expect(lettureQuota, greaterThan(1));
     expect(find.text('Quota già versata'), findsOneWidget);
     expect(find.text('Paga la quota'), findsNothing);
   });

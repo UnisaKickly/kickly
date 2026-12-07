@@ -239,6 +239,35 @@ void main() {
       );
     }
 
+    // Tornando al dettaglio, la quota aggiornata dal webhook non deve poter
+    // essere pagata di nuovo.
+    await $('Torna alla partita').tap();
+    await $(const ValueKey('dettaglio_partita_squadra')).waitUntilVisible();
+    await $(const ValueKey('dettaglio_partita_quota_versata'))
+        .waitUntilVisible();
+    if (find.text('Paga la quota').evaluate().isNotEmpty) {
+      discrepanze.add(
+        'al ritorno dal pagamento il dettaglio ripropone il comando '
+        '«Paga la quota»',
+      );
+    }
+
+    // Anche una nuova apertura del dettaglio deve leggere lo stato persistito.
+    await $(find.byType(BackButton)).tap();
+    final Finder cardPartita = find.byKey(
+      Key('dashboard_partita_${prep.scenario.partitaId}'),
+    );
+    await $(cardPartita).waitUntilVisible();
+    await $(cardPartita).tap();
+    await $(const ValueKey('dettaglio_partita_squadra')).waitUntilVisible();
+    await $(const ValueKey('dettaglio_partita_quota_versata'))
+        .waitUntilVisible();
+    if (find.text('Paga la quota').evaluate().isNotEmpty) {
+      discrepanze.add(
+        'riaprendo il dettaglio il comando «Paga la quota» è ancora presente',
+      );
+    }
+
     if (discrepanze.isNotEmpty) {
       fail('TC_5.1_7, oracolo non rispettato:\n- ${discrepanze.join('\n- ')}');
     }
