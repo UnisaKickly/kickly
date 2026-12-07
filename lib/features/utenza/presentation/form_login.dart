@@ -32,6 +32,8 @@ class _FormLoginState extends State<FormLogin> {
   /// True mentre la richiesta di login e' in corso.
   bool _caricamento = false;
 
+  bool _passwordVisibile = false;
+
   /// Errore sotto il campo email o password (D16, campo vuoto).
   String? _erroreEmail;
   String? _errorePassword;
@@ -165,10 +167,26 @@ class _FormLoginState extends State<FormLogin> {
                                 key: const Key('form_login_password'),
                                 controller: _password,
                                 enabled: !_caricamento,
-                                obscureText: true,
+                                obscureText: !_passwordVisibile,
                                 autofillHints: const [AutofillHints.password],
                                 decoration: InputDecoration(
                                   errorText: _errorePassword,
+                                  suffixIcon: IconButton(
+                                    tooltip: _passwordVisibile
+                                        ? 'Nascondi password'
+                                        : 'Mostra password',
+                                    icon: Icon(
+                                      _passwordVisibile
+                                          ? Icons.visibility_off
+                                          : Icons.visibility,
+                                    ),
+                                    onPressed: _caricamento
+                                        ? null
+                                        : () => setState(
+                                            () => _passwordVisibile =
+                                                !_passwordVisibile,
+                                          ),
+                                  ),
                                 ),
                                 onSubmitted: (_) => _accedi(),
                               ),
