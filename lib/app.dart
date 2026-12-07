@@ -7,6 +7,7 @@
 // Boundary vere in lib/features/<sottosistema>/presentation/, altrimenti ci
 // sarebbero due classi con lo stesso nome.
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/router/app_router.dart';
@@ -62,6 +63,11 @@ class _KicklyAppState extends State<KicklyApp> {
       title: 'Kickly',
       debugShowCheckedModeBanner: false,
       theme: TemaKickly.crea(),
+      // App solo in italiano (KCK-399): calendario, orologio a 24 ore, date
+      // come «mar 8 dic» e testi letti dagli screen reader in italiano.
+      locale: const Locale('it'),
+      supportedLocales: const [Locale('it')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: _appRouter.router,
       builder: TemaKickly.limitaScalaTesto,
     );
