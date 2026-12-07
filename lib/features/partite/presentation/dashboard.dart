@@ -10,6 +10,9 @@
 // - caricamento: Dashboard -> GestionePartitaControl.visualizzaMiePartite
 //   e visualizzaPartitePubbliche -> PartitaRepository /
 //   PartecipazioneRepository;
+// - stato personale: Dashboard -> GestioneTransazioniControl
+//   .leggiQuotaGiocatore / .pagamentoInVerifica -> QuotaRepository /
+//   TransazioneRepository;
 // - apertura di una partita: Dashboard -> GestionePartitaControl
 //   .visualizzaDettaglioPartita (rilegge partita, campo e importi) -> rotta
 //   /partite/:id;
@@ -23,8 +26,10 @@ import 'package:go_router/go_router.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/provider/gestione_lega_provider.dart';
 import '../../../core/provider/gestione_partita_provider.dart';
+import '../../../core/provider/gestione_transazioni_provider.dart';
 import '../../../core/provider/registrazione_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
+import '../../pagamenti/domain/quota.dart';
 import '../../strutture/domain/campo.dart';
 import '../../utenza/domain/account.dart';
 import '../../utenza/domain/giocatore.dart';
@@ -35,6 +40,19 @@ enum _Sezione { home, partite }
 
 /// Filtro della sezione "Partite" (UI_PAR_1).
 enum _Filtro { inProgramma, disputate }
+
+/// Etichette dello stato personale mostrate accanto a ogni partita.
+enum _StatoPersonalePartita {
+  partecipo('Partecipo'),
+  nonPartecipo('Non partecipo'),
+  daPagare('Da pagare'),
+  pagato('Pagato'),
+  pagamentoInVerifica('Pagamento in verifica');
+
+  const _StatoPersonalePartita(this.etichetta);
+
+  final String etichetta;
+}
 
 /// Schermata principale con le partite del Giocatore e le partite pubbliche.
 class Dashboard extends ConsumerStatefulWidget {
@@ -62,6 +80,9 @@ class _DashboardState extends ConsumerState<Dashboard> {
   /// Partite pubbliche aperte, per data crescente; null finche' non sono
   /// caricate.
   List<Partita>? _pubbliche;
+
+  /// Stato RSVP e della quota per le partite attualmente caricate.
+  Map<String, _StatoPersonalePartita> _statiPersonali = const {};
 
   /// Account del Giocatore per la card della Home; null se non letto.
   Giocatore? _giocatore;
@@ -95,8 +116,8 @@ class _DashboardState extends ConsumerState<Dashboard> {
     _carica();
   }
 
-  /// Legge dal Control le mie partite e le pubbliche (e, nella Home, il
-  /// nome del Giocatore) e aggiorna la schermata.
+  /// Legge dal Control le partite, il relativo stato personale e, nella Home,
+  /// il nome del Giocatore, poi aggiorna la schermata.
   ///
   /// Con [conIndicatore] false (aggiornamento dopo un ritorno o "tira per
   /// aggiornare") gli elenchi gia' mostrati restano visibili finche' i nuovi
@@ -122,6 +143,12 @@ class _DashboardState extends ConsumerState<Dashboard> {
         control.visualizzaMiePartite(idGiocatore),
         control.visualizzaPartitePubbliche(),
       ]);
+      final Map<String, _StatoPersonalePartita> statiPersonali =
+          await _caricaStatiPersonali(
+            mie: elenchi[0],
+            pubbliche: elenchi[1],
+            idGiocatore: idGiocatore,
+          );
       final Giocatore? giocatore = widget._sezione == _Sezione.home
           ? await _leggiGiocatore()
           : null;
@@ -130,6 +157,7 @@ class _DashboardState extends ConsumerState<Dashboard> {
         _idGiocatore = idGiocatore;
         _miePartite = elenchi[0];
         _pubbliche = elenchi[1];
+        _statiPersonali = statiPersonali;
         _giocatore = giocatore;
         _caricamento = false;
         _errore = null;
@@ -139,6 +167,77 @@ class _DashboardState extends ConsumerState<Dashboard> {
     } on Object {
       _mostraErrore(AppException.unexpected().message);
     }
+  }
+
+  /// Calcola un'etichetta per ogni partita: le mie partite sono quelle
+  /// organizzate o con RSVP confermato; per queste legge quota e pagamento.
+  Future<Map<String, _StatoPersonalePartita>> _caricaStatiPersonali({
+    required List<Partita> mie,
+    required List<Partita> pubbliche,
+    required String idGiocatore,
+  }) async {
+    final Set<String> mieIds = {for (final Partita partita in mie) partita.id};
+    final Set<String> statiInElenco = {
+      StatoPartita.aperta,
+      StatoPartita.completa,
+      StatoPartita.confermata,
+      if (widget._sezione == _Sezione.partite) StatoPartita.conclusa,
+    };
+    final List<Partita> mieInElenco = mie
+        .where((Partita partita) => statiInElenco.contains(partita.stato))
+        .toList();
+    final List<Partita> pubblicheNonMie = pubbliche
+        .where((Partita partita) => !mieIds.contains(partita.id))
+        .toList();
+    final List<Partita> mieVisibili = widget._sezione == _Sezione.home
+        ? mieInElenco.take(3).toList()
+        : mieInElenco;
+    final List<Partita> pubblicheVisibili = widget._sezione == _Sezione.home
+        ? pubblicheNonMie.take(3).toList()
+        : pubblicheNonMie;
+    final Map<String, Partita> visibili = {
+      for (final Partita partita in [...mieVisibili, ...pubblicheVisibili])
+        partita.id: partita,
+    };
+    final controlloPagamenti = ref.read(gestioneTransazioniControlProvider);
+    final List<MapEntry<String, _StatoPersonalePartita>> stati =
+        await Future.wait(
+          visibili.values.map((Partita partita) async {
+            if (!mieIds.contains(partita.id)) {
+              return MapEntry(partita.id, _StatoPersonalePartita.nonPartecipo);
+            }
+
+            final Quota? quota = await controlloPagamenti.leggiQuotaGiocatore(
+              partitaId: partita.id,
+              idGiocatore: idGiocatore,
+            );
+            if (quota == null) {
+              return MapEntry(partita.id, _StatoPersonalePartita.partecipo);
+            }
+
+            switch (quota.statoVersamento) {
+              case StatoVersamento.versata:
+                return MapEntry(partita.id, _StatoPersonalePartita.pagato);
+              case StatoVersamento.daVersare:
+                final bool inVerifica = await controlloPagamenti
+                    .pagamentoInVerifica(quota.id);
+                return MapEntry(
+                  partita.id,
+                  inVerifica
+                      ? _StatoPersonalePartita.pagamentoInVerifica
+                      : _StatoPersonalePartita.daPagare,
+                );
+              case StatoVersamento.rimborsata:
+                return MapEntry(partita.id, _StatoPersonalePartita.partecipo);
+              default:
+                throw StateError(
+                  'Stato versamento non riconosciuto: '
+                  '${quota.statoVersamento}',
+                );
+            }
+          }),
+        );
+    return Map<String, _StatoPersonalePartita>.fromEntries(stati);
   }
 
   /// Legge il Giocatore autenticato per la card della Home.
@@ -452,26 +551,40 @@ class _DashboardState extends ConsumerState<Dashboard> {
                 child: CircularProgressIndicator(strokeWidth: 2.5),
               )
             else if (conUnisciti)
-              FilledButton(
-                key: Key('dashboard_unisciti_${partita.id}'),
-                onPressed: _partitaInApertura == null
-                    ? () => _apriPartita(partita)
-                    : null,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 40),
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text('Unisciti'),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  FilledButton(
+                    key: Key('dashboard_unisciti_${partita.id}'),
+                    onPressed: _partitaInApertura == null
+                        ? () => _apriPartita(partita)
+                        : null,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 40),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text('Unisciti'),
+                  ),
+                  const SizedBox(height: 8),
+                  _badgeStatoPersonale(partita),
+                ],
               )
             else
-              Text(
-                _etichettaStato(partita.stato),
-                style: TextStyle(
-                  color: _coloreStato(partita.stato),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1,
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    _etichettaStato(partita.stato),
+                    style: TextStyle(
+                      color: _coloreStato(partita.stato),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _badgeStatoPersonale(partita),
+                ],
               ),
           ],
         ),
@@ -632,14 +745,21 @@ class _DashboardState extends ConsumerState<Dashboard> {
                     child: CircularProgressIndicator(strokeWidth: 2.5),
                   )
                 else
-                  Text(
-                    _etichettaStato(partita.stato),
-                    style: TextStyle(
-                      color: _coloreStato(partita.stato),
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1,
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        _etichettaStato(partita.stato),
+                        style: TextStyle(
+                          color: _coloreStato(partita.stato),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _badgeStatoPersonale(partita),
+                    ],
                   ),
               ],
             ),
@@ -778,6 +898,32 @@ class _DashboardState extends ConsumerState<Dashboard> {
 
   /// Etichetta di stato in maiuscolo, come "COMPLETA" in UI_PAR_1.
   String _etichettaStato(String stato) => stato.toUpperCase();
+
+  /// Mostra l'etichetta personale già calcolata per la partita.
+  Widget _badgeStatoPersonale(Partita partita) {
+    final _StatoPersonalePartita? stato = _statiPersonali[partita.id];
+    if (stato == null) {
+      throw StateError('Stato personale non caricato per ${partita.id}.');
+    }
+
+    final ColorScheme colori = Theme.of(context).colorScheme;
+    return Container(
+      key: Key('dashboard_stato_personale_${partita.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: colori.secondaryContainer,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        stato.etichetta,
+        style: TextStyle(
+          color: colori.onSecondaryContainer,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
 
   /// Colore dell'etichetta di stato: accento per Completa e Confermata.
   Color _coloreStato(String stato) {

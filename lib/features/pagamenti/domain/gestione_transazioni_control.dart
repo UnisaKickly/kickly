@@ -176,6 +176,20 @@ class GestioneTransazioniControl {
     return quotaRepository.findByGiocatoreEPartita(idGiocatore, partitaId);
   }
 
+  /// Indica se per la quota esiste un pagamento ancora in attesa di esito.
+  ///
+  /// Dashboard usa la Transazione server-authoritative invece del flag locale
+  /// della schermata Checkout, che non sopravvive al cambio di rotta.
+  Future<bool> pagamentoInVerifica(String quotaId) async {
+    final List<Transazione> transazioni = await transazioneRepository
+        .findByQuota(quotaId);
+    return transazioni.any(
+      (Transazione transazione) =>
+          transazione.tipo == TipoTransazione.pagamento &&
+          transazione.stato == StatoTransazione.inAttesa,
+    );
+  }
+
   /// Avvia il pagamento della quota e restituisce l'URL della Checkout.
   ///
   /// Non rilegge lo stato dopo la richiesta: il Giocatore non ha ancora

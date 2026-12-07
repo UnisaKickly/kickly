@@ -283,7 +283,21 @@ class _HomeState extends ConsumerState<_Home>
         _prenotazioni = prenotazioni;
         _movimenti = riepilogo.movimenti;
         _accreditato = riepilogo.totaleAccreditato;
-        _inAttesa = riepilogo.totaleInAttesa;
+        _inAttesa = prenotazioni
+            .where(
+              (_VocePrenotazione voce) =>
+                  voce.prenotazione.statoBlocco != StatoBlocco.liberato &&
+                  !riepilogo.movimenti.any(
+                    (Transazione movimento) =>
+                        movimento.prenotazioneId == voce.prenotazione.id &&
+                        movimento.stato == StatoTransazione.completata,
+                  ),
+            )
+            .fold<double>(
+              0,
+              (double totale, _VocePrenotazione voce) =>
+                  totale + voce.prenotazione.nettoGestore,
+            );
         _caricamento = false;
       });
     } on Object catch (errore) {
