@@ -164,19 +164,235 @@ nel repository. Il modello da cui partire è [`config.example.json`](../../confi
 
 ## 5. Setup Supabase locale e remoto
 
-TODO
+### 5.1 Progetto Supabase remoto
+
+Per lavorare sul backend condiviso, usa il progetto del team `kickly`, ospitato
+nella regione Central EU. Non creare un secondo progetto per sostituirlo: il
+database remoto del team è condiviso e va aggiornato tramite il flusso previsto
+dal repository.
+
+1. Accedi al progetto condiviso Supabase con il tuo account.
+2. Recupera il project ref dalle impostazioni del progetto; inseriscilo nei
+   comandi al posto di `<project-ref>`, senza aggiungere credenziali al
+   repository.
+
+### 5.2 Setup locale
+
+L'ambiente Supabase locale richiede Docker; avvia Docker Desktop prima di
+eseguire i comandi.
+
+1. Verifica che Docker sia avviato:
+
+   ```bash
+   docker info
+   ```
+
+2. Dalla radice del repository avvia i servizi locali:
+
+   ```bash
+   supabase start
+   ```
+
+3. Ricrea il database locale applicando le migration e caricando i dati iniziali:
+
+   ```bash
+   supabase db reset
+   ```
+
+   Il reset applica i file in [`supabase/migrations/`](../../supabase/migrations/)
+   e carica [`supabase/seed.sql`](../../supabase/seed.sql), perché
+   [`supabase/config.toml`](../../supabase/config.toml) abilita il seed e
+   specifica `./seed.sql`. Il comando è distruttivo per il database locale:
+   non eseguirlo mai sul progetto remoto.
+
+### 5.3 Collegamento e aggiornamento remoto
+
+Per il progetto remoto usa una versione Supabase CLI 3.x o successiva. Dalla
+versione 3.x `db push` senza `--remote` punta al database locale; perciò
+specifica sempre esplicitamente l'opzione remota.
+
+1. Autenticati:
+
+   ```bash
+   supabase login
+   ```
+
+2. Collega la cartella locale al progetto del team:
+
+   ```bash
+   supabase link --project-ref <project-ref>
+   ```
+
+3. Controlla le migration che verrebbero applicate, senza modificare il database:
+
+   ```bash
+   supabase db push --remote --dry-run
+   ```
+
+4. Dopo aver verificato l'anteprima, applica le migration:
+
+   ```bash
+   supabase db push --remote
+   ```
+
+   Questo comando non carica il seed. Prima di procedere con un aggiornamento
+   remoto puoi consultare le opzioni disponibili:
+
+   ```bash
+   supabase db push --help
+   ```
+
+   In particolare, verifica le opzioni relative al seed e non usare
+   `--include-seed` sul database remoto: il README del progetto raccomanda di
+   mantenere i dati di test del seed solo nell'ambiente locale.
 
 ## 6. Edge Functions e secrets
 
-TODO
+### 6.1 Pubblicazione delle funzioni
+
+Le cartelle funzione presenti in [`supabase/functions/`](../../supabase/functions/)
+sono `pagamenti` e `rsvp`.
+
+1. Pubblica la funzione RSVP:
+
+   ```bash
+   supabase functions deploy rsvp
+   ```
+
+2. Pubblica la funzione dei pagamenti con la verifica JWT del gateway disattivata:
+
+   ```bash
+   supabase functions deploy pagamenti --no-verify-jwt
+   ```
+
+   [`supabase/config.toml`](../../supabase/config.toml) configura già
+   `verify_jwt = false` per `pagamenti`. Il gateway non deve richiedere un JWT
+   Supabase alle chiamate webhook: Stripe autentica il webhook con la firma
+   crittografica. Le azioni della funzione che richiedono un utente continuano
+   comunque a verificare il token nel codice.
+
+### 6.2 Secrets e variabili delle funzioni
+
+Imposta i secrets esclusivamente da terminale, dopo aver collegato il progetto
+remoto corretto. Sostituisci ogni segnaposto con il valore del tuo ambiente;
+non incollare valori reali in file versionati, ticket o log.
+
+```bash
+supabase secrets set \
+  'STRIPE_SECRET_KEY=<sk_test_...>' \
+  'STRIPE_WEBHOOK_SECRET=<whsec_...>' \
+  'STRIPE_SUCCESS_URL=<url-successo>' \
+  'STRIPE_CANCEL_URL=<url-annullamento>' \
+  'STRIPE_ACCOUNT_RETURN_URL=<url-ritorno-account>' \
+  'STRIPE_ACCOUNT_REFRESH_URL=<url-aggiornamento-account>' \
+  'RSVP_ALLOWED_ORIGIN=<origine-web-consentita>'
+```
+
+`STRIPE_SECRET_KEY` deve essere una chiave di test con prefisso `sk_test_`;
+`STRIPE_WEBHOOK_SECRET` è il signing secret con prefisso `whsec_`. Le altre
+variabili configurano gli URL di ritorno Stripe e l'origine ammessa dalla
+funzione `rsvp`.
+
+`SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` sono forniti al runtime server
+delle Edge Functions. La chiave `SUPABASE_SERVICE_ROLE_KEY` non va mai usata
+nel client Flutter né inclusa nella configurazione dell'app.
+
+La credenziale di Firebase per FCM non ha ancora un nome di variabile definito
+nel codice del repository: l'integrazione push non è preconfigurata. Non
+impostare un secret FCM inventando un nome; definirlo quando sarà implementato
+il relativo supporto.
 
 ## 7. Stripe in modalità test e webhook
 
-TODO
+### 7.1 Account e chiavi di test
+
+1. Usa Stripe esclusivamente in modalità test.
+2. Per gli accrediti al Gestore del Campo, attiva Stripe Connect e completa la
+   configurazione della piattaforma in modalità test.
+3. Riconosci le chiavi solo dal prefisso: la chiave pubblicabile inizia con
+   `pk_test_` e la chiave segreta con `sk_test_`. Non inserire mai una chiave
+   segreta nel client o nel repository.
+
+### 7.2 Endpoint e tipi di evento
+
+L'endpoint della funzione attualmente presente nel repository è:
+
+```text
+https://<project-ref>.supabase.co/functions/v1/pagamenti
+```
+
+Nel codice attuale non è presente una rotta `/stripe-webhook`: il percorso
+`.../stripe-webhook` citato nelle specifiche non corrisponde all'endpoint
+implementato. Non configurarlo come endpoint operativo finché la funzione o il
+routing non vengono aggiornati.
+
+La funzione gestisce gli eventi Checkout `checkout.session.completed`,
+`checkout.session.async_payment_succeeded`, `checkout.session.expired` e
+`checkout.session.async_payment_failed`. Gli eventi
+`payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`
+e `account.updated` non sono gestiti dal codice attuale; selezionarli da soli
+nel pannello Stripe non completa il flusso Kickly.
+
+1. Nel pannello Stripe in modalità test crea un endpoint webhook con l'URL
+   operativo `https://<project-ref>.supabase.co/functions/v1/pagamenti`.
+2. Seleziona gli eventi Checkout effettivamente supportati elencati sopra.
+3. Copia il signing secret mostrato da Stripe nel secret
+   `STRIPE_WEBHOOK_SECRET`, riconoscibile dal prefisso `whsec_`, seguendo la
+   procedura della sezione 6. Non pubblicare né committare il valore.
+
+### 7.3 Prova locale con Stripe CLI
+
+1. Autentica Stripe CLI:
+
+   ```bash
+   stripe login
+   ```
+
+2. Avvia il listener e inoltra gli eventi alla funzione Supabase locale:
+
+   ```bash
+   stripe listen --forward-to http://127.0.0.1:54321/functions/v1/pagamenti
+   ```
+
+   Stripe CLI mostra un signing secret di test. Usalo solo come valore locale
+   per `STRIPE_WEBHOOK_SECRET`, senza salvarlo nel repository.
+
+3. Per verificare la ricezione di un tipo supportato, genera un evento Checkout:
+
+   ```bash
+   stripe trigger checkout.session.completed
+   ```
+
+   `stripe trigger payment_intent.succeeded`, indicato in alcune istruzioni,
+   non verifica il webhook Kickly attuale perché quell'evento non è gestito.
+
+4. Per simulare il pagamento riuscito di una Checkout Session usa la carta di
+   test standard `4242 4242 4242 4242`, una data di scadenza futura e un CVC
+   qualsiasi. Non usare dati di carte reali.
 
 ## 8. Firebase/FCM e limiti iOS
 
-TODO
+### 8.1 Configurazione Android
+
+La configurazione Firebase non è ancora preimpostata nel repository.
+
+1. Crea o seleziona un progetto nella console Firebase e attiva Firebase Cloud
+   Messaging.
+2. Registra un'app Android usando l'applicationId del progetto:
+   `it.unisa.kickly.kickly`.
+3. Scarica `google-services.json` e posizionalo in
+   `android/app/google-services.json`.
+4. Non committare mai `google-services.json`: può contenere identificativi e
+   configurazione specifici del progetto Firebase. La configurazione Android
+   e l'integrazione FCM dovranno essere completate prima che l'app possa usare
+   le notifiche push.
+
+### 8.2 Limiti iOS
+
+Le notifiche push su dispositivi iOS richiedono un account Apple Developer a
+pagamento. Per abilitarle occorre configurare le credenziali/certificati APNs
+e abilitare la capability **Push Notifications** in Xcode. Xcode è disponibile
+solo su macOS.
 
 ## 9. Avvio dell'app
 
