@@ -30,6 +30,7 @@ class SupabaseCampoRepository implements CampoRepository {
     'ubicazione': campo.ubicazione,
     'tariffa_oraria': campo.tariffaOraria,
     'orari_disponibilita': campo.orariDisponibilita,
+    'tipologia': campo.tipologia,
   };
 
   @override

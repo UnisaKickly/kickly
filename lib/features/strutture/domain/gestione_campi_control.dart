@@ -42,6 +42,9 @@ class DatiCampoNonValidiException extends AppException {
 
   /// Nome del gruppo orari di apertura e chiusura.
   static const campoOrari = 'orari';
+
+  /// Nome del gruppo di scelta della tipologia del campo (D33).
+  static const campoTipologia = 'tipologia';
 }
 
 /// Il Gestore prova a modificare un campo che non e' suo (RF_ACC_1: il
@@ -103,6 +106,23 @@ class GestioneCampiControl {
   Future<List<Campo>> visualizzaCampi() async {
     return _campoRepository.findAll();
   }
+
+  /// Valori ammessi per `Campo.tipologia` (formato di gioco, D33), dal 5v5
+  /// all'11v11. Sono ripetuti qui perche' Strutture non puo' dipendere da
+  /// Partite (component.puml) e quindi non importa `TipologiaPartita`.
+  /// Devono restare uguali a `TipologiaPartita.valori` e alle CHECK
+  /// `campo_tipologia_check`, `partita_tipologia_check` e
+  /// `lega_tipologia_match_check`: se si aggiunge un formato, si aggiornano
+  /// tutti insieme.
+  static const List<String> tipologieCampo = [
+    '5v5',
+    '6v6',
+    '7v7',
+    '8v8',
+    '9v9',
+    '10v10',
+    '11v11',
+  ];
 
   /// Sigle dei giorni nell'ordine di `DateTime.weekday` (lun = 1 ... dom = 7).
   static const List<String> _giorni = [
@@ -185,7 +205,8 @@ class GestioneCampiControl {
   /// (RF_ACC_1, UI_GES_1 "Aggiungi un campo" e UI_GES_3) e restituisce il
   /// campo salvato, con l'id assegnato dal database.
   ///
-  /// Valida nome e ubicazione non vuoti, tariffa maggiore di zero e orari
+  /// Valida nome e ubicazione non vuoti, tariffa maggiore di zero, tipologia
+  /// tra [tipologieCampo] (obbligatoria, D33) e orari
   /// ([componiOrariDisponibilita]) e lancia [DatiCampoNonValidiException]
   /// senza scrivere niente. In modifica rilegge il campo e verifica che sia
   /// del Gestore ([CampoNonDelGestoreException]); la RLS lo garantisce
@@ -197,6 +218,7 @@ class GestioneCampiControl {
     required String ubicazione,
     required double? tariffaOraria,
     required OrariCampo orari,
+    required String? tipologia,
   }) async {
     final nomePulito = nome.trim();
     if (nomePulito.isEmpty) {
@@ -220,6 +242,14 @@ class GestioneCampiControl {
         message: 'Inserisci una tariffa oraria maggiore di zero.',
       );
     }
+    // La tipologia e' facoltativa nel database (campi precedenti a KCK-395)
+    // ma obbligatoria quando il Gestore salva il campo (D33).
+    if (tipologia == null || !tipologieCampo.contains(tipologia)) {
+      throw DatiCampoNonValidiException(
+        campo: DatiCampoNonValidiException.campoTipologia,
+        message: 'Scegli il tipo di campo.',
+      );
+    }
     final orariDisponibilita = componiOrariDisponibilita(orari);
     // Arrotonda al centesimo, come la colonna numeric(10,2).
     final tariffa = (tariffaOraria * 100).roundToDouble() / 100;
@@ -233,6 +263,7 @@ class GestioneCampiControl {
           ubicazione: ubicazionePulita,
           tariffaOraria: tariffa,
           orariDisponibilita: orariDisponibilita,
+          tipologia: tipologia,
         ),
       );
     }
@@ -248,6 +279,7 @@ class GestioneCampiControl {
         ubicazione: ubicazionePulita,
         tariffaOraria: tariffa,
         orariDisponibilita: orariDisponibilita,
+        tipologia: tipologia,
       ),
     );
   }
