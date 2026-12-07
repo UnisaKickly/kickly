@@ -37,6 +37,7 @@ import '../../../core/provider/gestione_partita_provider.dart';
 import '../../../core/provider/gestione_transazioni_provider.dart';
 import '../../../core/provider/registrazione_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
+import '../../../core/widget/segnaposto_caricamento.dart';
 import '../../pagamenti/domain/transazione.dart';
 import '../../partite/domain/prenotazione.dart';
 import '../../utenza/domain/account.dart';
@@ -406,7 +407,7 @@ class _HomeState extends ConsumerState<_Home>
   @override
   Widget build(BuildContext context) {
     if (_caricamento) {
-      return const Center(child: CircularProgressIndicator());
+      return const SegnapostoCaricamento();
     }
     if (_errore != null) return _erroreConRiprova(_errore!, _carica);
 
@@ -689,7 +690,7 @@ class _ElencoCampiState extends ConsumerState<_ElencoCampi> {
   Widget build(BuildContext context) {
     if (_errore != null) return _erroreConRiprova(_errore!, _carica);
     final campi = _campi;
-    if (campi == null) return const Center(child: CircularProgressIndicator());
+    if (campi == null) return const SegnapostoCaricamento();
 
     final GestioneCampiControl control = ref.read(gestioneCampiControlProvider);
     return ListView(
@@ -1290,7 +1291,7 @@ class _AccreditiState extends ConsumerState<_Accrediti>
     if (_errore != null) return _erroreConRiprova(_errore!, _carica);
     final movimenti = _movimenti;
     if (movimenti == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const SegnapostoCaricamento();
     }
     // Agenda: prenotazioni non ancora finite e non annullate, per inizio.
     final DateTime adesso = DateTime.now();

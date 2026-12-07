@@ -19,6 +19,7 @@ import '../../../core/errors/app_exception.dart';
 import '../../../core/provider/gestione_lega_provider.dart';
 import '../../../core/provider/gestione_partita_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
+import '../../../core/widget/segnaposto_caricamento.dart';
 import '../domain/gestione_lega_control.dart';
 import '../domain/lega.dart';
 import '../../partite/domain/partita.dart';
@@ -150,7 +151,7 @@ class _DashboardLegaState extends ConsumerState<DashboardLega> {
   /// Mostra lo stato corrente senza duplicare la shell di navigazione.
   Widget build(BuildContext context) {
     if (_caricamento) {
-      return const SafeArea(child: Center(child: CircularProgressIndicator()));
+      return const SafeArea(child: SegnapostoCaricamento(numeroCard: 4));
     }
     if (_legaNonVisibile case final DashboardLegaNonVisibileException errore) {
       return _schermataLegaNonVisibile(errore);

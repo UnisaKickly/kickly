@@ -24,6 +24,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/provider/gestione_lega_provider.dart';
 import '../../../core/theme/tema_kickly.dart';
+import '../../../core/widget/segnaposto_caricamento.dart';
 import '../domain/gestione_adesione_control.dart';
 import '../domain/lega.dart';
 
@@ -337,10 +338,7 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
   List<Widget> _elencoPubbliche(TextTheme testo) {
     if (_caricamentoPubbliche && _pubbliche == null) {
       return const [
-        Padding(
-          padding: EdgeInsets.all(32),
-          child: Center(child: CircularProgressIndicator()),
-        ),
+        SegnapostoCaricamento(margine: EdgeInsets.symmetric(vertical: 8)),
       ];
     }
     if (_errorePubbliche != null) {
@@ -417,10 +415,7 @@ class _VistaLegheState extends ConsumerState<VistaLeghe> {
   List<Widget> _contenuto(TextTheme testo) {
     if (_caricamento) {
       return const [
-        Padding(
-          padding: EdgeInsets.all(32),
-          child: Center(child: CircularProgressIndicator()),
-        ),
+        SegnapostoCaricamento(margine: EdgeInsets.symmetric(vertical: 8)),
       ];
     }
     if (_errore != null) {
