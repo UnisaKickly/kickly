@@ -1409,8 +1409,8 @@ class _DettaglioPartitaState extends ConsumerState<DettaglioPartita> {
       '/pagamento/${quota.id}/${partita.id}',
       extra: {
         'titoloPartita': 'Calcetto ${_formattaTipologia(partita.tipologia)}',
-        'nomeCampo': widget.campo?.nome ?? 'Campo',
-        'costoCampo': widget.tariffaOraria ?? 0,
+        'nomeCampo': widget.campo?.nome,
+        'costoCampo': widget.tariffaOraria,
         'numPartecipanti': partita.numPartecipantiRichiesti,
       },
     );
