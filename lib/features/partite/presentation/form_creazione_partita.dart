@@ -344,7 +344,6 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                   const SizedBox(height: 16),
                   _etichetta('CENTRO SPORTIVO', testo),
                   _selezioneCampo(),
-                  if (_erroreCampo != null) _testoErrore(_erroreCampo!),
                   if (_campo != null && _giorno != null) _orariLiberi(testo),
                   const SizedBox(height: 16),
                   _etichetta('PARTECIPANTI RICHIESTI', testo),
