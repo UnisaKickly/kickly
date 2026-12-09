@@ -176,7 +176,8 @@ INSERT INTO public.campo (
     nome,
     ubicazione,
     tariffa_oraria,
-    orari_disponibilita
+    orari_disponibilita,
+    tipologia
 )
 VALUES
     (
@@ -185,7 +186,8 @@ VALUES
         'Campo Uno',
         'Via dei Test 1, Salerno',
         60.00,
-        'lun-dom 09:00-23:00'
+        'lun-dom 09:00-23:00',
+        '5v5'
     ),
     (
         '20200000-0000-4000-8000-000000000202',
@@ -193,7 +195,8 @@ VALUES
         'Campo Due',
         'Via dei Test 1, Salerno',
         80.00,
-        'lun-ven 17:00-23:00'
+        'lun-ven 17:00-23:00',
+        '8v8'
     );
 
 -- Tre partite: una Aperta nella lega 5v5, una Annullata nella lega 8v8 (il suo
@@ -245,9 +248,7 @@ VALUES
         'https://kickly.example.test/partita/20200000-0000-4000-8000-000000000303'
     );
 
--- La prenotazione liberata (...0402) e quella bloccata (...0403) sono sullo
--- stesso campo con orari che si sovrappongono: e' ammesso, perche' uno slot
--- liberato non occupa piu' il campo.
+-- Ogni Prenotazione usa un Campo con tipologia uguale a quella della Partita.
 INSERT INTO public.prenotazione (
     id,
     partita_id,
@@ -264,7 +265,7 @@ VALUES
     (
         '20200000-0000-4000-8000-000000000401',
         '20200000-0000-4000-8000-000000000301',
-        '20200000-0000-4000-8000-000000000202',
+        '20200000-0000-4000-8000-000000000201',
         '2026-12-04T19:00/2026-12-04T20:00',
         'confermato',
         NULL,
@@ -276,7 +277,7 @@ VALUES
     (
         '20200000-0000-4000-8000-000000000402',
         '20200000-0000-4000-8000-000000000302',
-        '20200000-0000-4000-8000-000000000201',
+        '20200000-0000-4000-8000-000000000202',
         '2026-12-05T18:00/2026-12-05T19:00',
         'liberato',
         NULL,

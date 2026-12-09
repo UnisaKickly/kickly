@@ -7,6 +7,7 @@
 // Boundary vere in lib/features/<sottosistema>/presentation/, altrimenti ci
 // sarebbero due classi con lo stesso nome.
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/router/app_router.dart';
@@ -17,6 +18,7 @@ export 'features/utenza/presentation/form_login.dart' show FormLogin;
 export 'features/utenza/presentation/form_registrazione.dart'
     show FormRegistrazione;
 import 'core/theme/tema_kickly.dart';
+import 'core/widget/cornice_larghezza_massima.dart';
 
 /// Applica tema e routing condivisi all'app Kickly.
 class KicklyApp extends StatefulWidget {
@@ -62,8 +64,19 @@ class _KicklyAppState extends State<KicklyApp> {
       title: 'Kickly',
       debugShowCheckedModeBanner: false,
       theme: TemaKickly.crea(),
+      // App solo in italiano (KCK-399): calendario, orologio a 24 ore, date
+      // come «mar 8 dic» e testi letti dagli screen reader in italiano.
+      locale: const Locale('it'),
+      supportedLocales: const [Locale('it')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: _appRouter.router,
-      builder: TemaKickly.limitaScalaTesto,
+      // Testo di sistema entro 0,85-1,3 e, su schermi larghi, app centrata
+      // in una colonna come un telefono (KCK-399).
+      builder: (BuildContext context, Widget? figlio) =>
+          TemaKickly.limitaScalaTesto(
+            context,
+            CorniceLarghezzaMassima(figlio: figlio),
+          ),
     );
   }
 }

@@ -28,19 +28,47 @@ export interface DipendenzeRsvp {
 }
 
 /**
- * Legge la configurazione delle Edge Functions senza conservare segreti nel codice.
- * L'origine CORS e' una variabile d'ambiente, cosi' il dominio web resta sostituibile.
+ * Legge l'origine web ammessa dal CORS senza conservare segreti nel codice.
+ * Si usa RSVP_ALLOWED_ORIGIN; se manca si ricava da STRIPE_SUCCESS_URL, come
+ * fa la funzione `pagamenti`. Se nessuna delle due e' valida restituisce null:
+ * la funzione risponde comunque (l'app Android non usa il CORS), ma senza
+ * header CORS, invece di rifiutare ogni richiesta con un 500 che il browser
+ * mostra come errore generico dopo che l'RSVP e' gia' stato registrato.
  */
 export function leggiConfigurazioneRsvp(
   env: (nome: string) => string | undefined,
-): { origine: string } | null {
-  const origine = env("RSVP_ALLOWED_ORIGIN");
-  if (!origine) return null;
-  try {
-    return { origine: new URL(origine).origin };
-  } catch {
-    return null;
+): { origine: string | null } {
+  for (const nome of ["RSVP_ALLOWED_ORIGIN", "STRIPE_SUCCESS_URL"]) {
+    const valore = env(nome);
+    if (!valore) continue;
+    try {
+      return { origine: new URL(valore).origin };
+    } catch {
+      // Valore non valido: si prova con la variabile successiva.
+    }
   }
+  return { origine: null };
+}
+
+/**
+ * Origine da scrivere in Access-Control-Allow-Origin per questa richiesta:
+ * quella configurata e, per lo sviluppo con `flutter run -d chrome` (porta
+ * casuale), anche localhost. Il CORS non e' un controllo di accesso: la
+ * funzione richiede comunque il token dell'utente.
+ */
+function origineAmmessa(req: Request, configurata: string | null): string | null {
+  const richiesta = req.headers.get("Origin");
+  if (richiesta) {
+    try {
+      const url = new URL(richiesta);
+      if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+        return url.origin;
+      }
+    } catch {
+      // Origin malformata: si usa quella configurata.
+    }
+  }
+  return configurata;
 }
 
 /**
@@ -52,15 +80,16 @@ export async function gestisciRichiestaRsvp(
   req: Request,
   dipendenze: DipendenzeRsvp,
 ): Promise<Response> {
-  const configurazione = leggiConfigurazioneRsvp(dipendenze.env);
-  if (configurazione === null) {
-    console.error("rsvp: configurazione non valida");
-    return rispondiRsvp(500, { codice: "configurazione_non_valida", error: "configurazione non valida", posti_rimasti: null }, null);
-  }
-  const origine = configurazione.origine;
+  const origine = origineAmmessa(
+    req,
+    leggiConfigurazioneRsvp(dipendenze.env).origine,
+  );
 
   if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: intestazioniCors(origine) });
+    return new Response(null, {
+      status: 204,
+      headers: origine === null ? {} : intestazioniCors(origine),
+    });
   }
   if (req.method !== "POST") {
     return rispondiRsvp(405, { codice: "metodo_non_ammesso", error: "metodo non ammesso", posti_rimasti: null }, origine);

@@ -20,11 +20,9 @@ void main() {
     await avviaAppEAccediCreazionePartita($, scenario);
     await apriFormCreazionePartita($);
 
-    // Input TCS: data/ora validi, Campo "Nessuno". Senza campo la
-    // disponibilità degli orari non c'è: giorno e orario si scelgono dai
-    // selettori.
+    // Input GUI: seleziona il giorno senza scegliere un campo; senza campo
+    // non viene mostrato il selettore degli orari.
     await selezionaGiornoDaSelettore($, scenario.slotLibero);
-    await selezionaOraDaSelettore($, scenario.slotLibero.hour, 0);
     await impostaPartitaPubblica($);
     await premiCreaPartita($);
 

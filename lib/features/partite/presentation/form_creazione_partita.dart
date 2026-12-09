@@ -69,29 +69,35 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
   String? _erroreGenerale;
   SlotNonDisponibileException? _erroreSlot;
 
-  /// Orari liberi del campo e del giorno scelti (UC_PAR_1 passo 2: il form
-  /// "mostra disponibilita'"); null finche' non c'e' un campo.
+  /// Orari liberi del campo e del giorno scelti; null finche' non sono
+  /// selezionati entrambi.
   Future<List<DateTime>>? _slotLiberi;
 
-  /// Giorno a cui si riferiscono gli orari liberi mostrati: quello scelto,
-  /// oppure oggi finche' l'utente non ne sceglie uno.
-  DateTime get _giornoDisponibilita {
-    final DateTime? scelto = _giorno;
-    if (scelto != null) return scelto;
-    final DateTime adesso = DateTime.now();
-    return DateTime(adesso.year, adesso.month, adesso.day);
+  /// Converte la tipologia selezionata nel formato persistito da Supabase.
+  String? get _tipologiaDb {
+    final String? tipologia = _tipologia;
+    if (tipologia == null) return null;
+    final String valore = tipologia.replaceFirst('vs', 'v');
+    return TipologiaPartita.valori.contains(valore) ? valore : null;
+  }
+
+  /// Restituisce i soli campi con tipologia esattamente uguale a quella scelta.
+  List<Campo> get _campiCompatibili {
+    final String? tipologiaDb = _tipologiaDb;
+    if (tipologiaDb == null) return const [];
+    return widget.campi
+        .where((Campo campo) => campo.tipologia == tipologiaDb)
+        .toList();
   }
 
   /// Rilegge dal Control gli orari liberi del campo e del giorno correnti.
   /// Va chiamato quando cambiano campo o giorno e dopo uno slot occupato.
   void _aggiornaSlotLiberi() {
     final Campo? campo = _campo;
-    _slotLiberi = campo == null
+    final DateTime? giorno = _giorno;
+    _slotLiberi = campo == null || giorno == null
         ? null
-        : widget.gestionePartitaControl.visualizzaSlotLiberi(
-            campo.id,
-            _giornoDisponibilita,
-          );
+        : widget.gestionePartitaControl.visualizzaSlotLiberi(campo.id, giorno);
   }
 
   /// Combina giorno e orario solo quando entrambi sono stati scelti.
@@ -124,10 +130,17 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
       _erroreSlot = null;
     });
 
+    // Mostra subito l'errore del campo: senza una data e uno slot selezionati
+    // il Control validerebbe prima la data/ora e non il campo mancante.
+    if (_campo == null) {
+      _mostraErrore(() => _erroreCampo = 'Seleziona un campo.');
+      return;
+    }
+
     try {
       final riepilogo = await widget.gestionePartitaControl.richiediRiepilogo(
         dataOra: _dataOra,
-        campoId: _campo?.id,
+        campo: _campo,
         tipologia: _tipologia,
         numPartecipantiRichiesti: _numPartecipantiRichiesti,
         privacy: _privacy,
@@ -211,7 +224,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     _erroreGenerale = null;
   }
 
-  /// Apre il selettore del giorno mantenendo l'eventuale ora già scelta.
+  /// Sceglie il giorno e ricarica gli slot, invalidando l'orario precedente.
   Future<void> _selezionaGiorno() async {
     final DateTime adesso = DateTime.now();
     final DateTime? scelto = await showDatePicker(
@@ -223,21 +236,9 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     if (!mounted || scelto == null) return;
     setState(() {
       _giorno = DateTime(scelto.year, scelto.month, scelto.day);
+      _ora = null;
       _pulisciErroriCampo();
       _aggiornaSlotLiberi();
-    });
-  }
-
-  /// Apre il selettore dell'ora mantenendo l'eventuale giorno già scelto.
-  Future<void> _selezionaOra() async {
-    final TimeOfDay? scelta = await showTimePicker(
-      context: context,
-      initialTime: _ora ?? const TimeOfDay(hour: 20, minute: 0),
-    );
-    if (!mounted || scelta == null) return;
-    setState(() {
-      _ora = scelta;
-      _pulisciErroriCampo();
     });
   }
 
@@ -257,6 +258,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
       _giorno = DateTime(slot.year, slot.month, slot.day);
       _ora = TimeOfDay.fromDateTime(slot);
       _erroreSlot = null;
+      _aggiornaSlotLiberi();
     });
     await _richiediRiepilogo();
   }
@@ -337,20 +339,12 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                   _sceltaTipologia(),
                   if (_erroreTipologia != null) _testoErrore(_erroreTipologia!),
                   const SizedBox(height: 18),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: _selettoreGiorno()),
-                      const SizedBox(width: 12),
-                      Expanded(child: _selettoreOra()),
-                    ],
-                  ),
+                  _selettoreGiorno(),
                   if (_erroreDataOra != null) _testoErrore(_erroreDataOra!),
                   const SizedBox(height: 16),
                   _etichetta('CENTRO SPORTIVO', testo),
                   _selezioneCampo(),
-                  if (_erroreCampo != null) _testoErrore(_erroreCampo!),
-                  if (_campo != null) _orariLiberi(testo),
+                  if (_campo != null && _giorno != null) _orariLiberi(testo),
                   const SizedBox(height: 16),
                   _etichetta('PARTECIPANTI RICHIESTI', testo),
                   _selezionePartecipanti(),
@@ -369,11 +363,13 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                   _selezionePrivacy(testo),
                   if (_erroreSlot != null) _messaggioSlot(),
                   if (_erroreGenerale != null) _messaggioGenerale(),
-                  if (widget.campi.isEmpty)
+                  if (_campiCompatibili.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 16),
                       child: Text(
-                        'Nessun campo disponibile al momento.',
+                        _tipologia == null
+                            ? 'Seleziona una tipologia per vedere i campi disponibili.'
+                            : 'Nessun campo disponibile per la tipologia selezionata.',
                         style: const TextStyle(color: ColoriKickly.errore),
                       ),
                     ),
@@ -411,8 +407,8 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
               const Padding(
                 padding: EdgeInsets.only(top: 4),
                 child: Text(
-                  'La quota individuale esatta sarà calcolata dal Control '
-                  'nel riepilogo.',
+                  'La quota a giocatore compare nel riepilogo, divisa tra '
+                  'i partecipanti.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: ColoriKickly.testoSecondario,
@@ -422,7 +418,10 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
               ),
               const SizedBox(height: 8),
               FilledButton(
-                onPressed: _caricamento || widget.campi.isEmpty
+                onPressed:
+                    _caricamento ||
+                        widget.campi.isEmpty ||
+                        (_tipologia != null && _campiCompatibili.isEmpty)
                     ? null
                     : _richiediRiepilogo,
                 child: _caricamento
@@ -476,8 +475,18 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
             onSelected: _caricamento
                 ? null
                 : (bool selezionata) {
+                    final String? nuovaTipologiaDb = selezionata
+                        ? tipologia.replaceFirst('vs', 'v')
+                        : null;
+                    final bool resetCampo =
+                        _campo != null && _campo!.tipologia != nuovaTipologiaDb;
                     setState(() {
                       _tipologia = selezionata ? tipologia : null;
+                      if (resetCampo) {
+                        _campo = null;
+                        _ora = null;
+                        _aggiornaSlotLiberi();
+                      }
                       if (selezionata) {
                         // Il numero passa al minimo della tipologia (D7: 2n,
                         // es. 14 per il 7vs7): altrimenti resterebbe 10 e il
@@ -497,7 +506,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     );
   }
 
-  /// Mostra i pulsanti separati per la scelta del giorno e dell'orario.
+  /// Mostra il selettore della data previsto dal mock-up UI_PAR_2.
   Widget _selettoreGiorno() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -527,36 +536,6 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     );
   }
 
-  /// Mostra il pulsante di selezione dell'orario.
-  Widget _selettoreOra() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _etichetta('INIZIO', Theme.of(context).textTheme),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton(
-            onPressed: _caricamento ? null : _selezionaOra,
-            style: OutlinedButton.styleFrom(
-              alignment: Alignment.centerLeft,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-              foregroundColor: ColoriKickly.testo,
-              backgroundColor: ColoriKickly.campo,
-              side: const BorderSide(color: ColoriKickly.bordo),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            child: Text(
-              _ora == null ? 'Seleziona ora' : _hhmm(_ora!),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   /// Permette di scegliere uno dei Campi ricevuti dal chiamante.
   Widget _selezioneCampo() {
     return Column(
@@ -567,13 +546,15 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
           initialValue: _campo,
           isExpanded: true,
           decoration: InputDecoration(
-            hintText: widget.campi.isEmpty
-                ? 'Nessun campo disponibile'
+            hintText: _tipologia == null
+                ? 'Seleziona prima una tipologia'
+                : _campiCompatibili.isEmpty
+                ? 'Nessun campo per questa tipologia'
                 : 'Seleziona un campo',
             errorText: _erroreCampo,
           ),
           items: [
-            for (final Campo campo in widget.campi)
+            for (final Campo campo in _campiCompatibili)
               DropdownMenuItem<Campo>(
                 value: campo,
                 child: Text(
@@ -582,11 +563,13 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
                 ),
               ),
           ],
-          onChanged: _caricamento || widget.campi.isEmpty
+          onChanged:
+              _caricamento || _tipologia == null || _campiCompatibili.isEmpty
               ? null
               : (Campo? campo) {
                   setState(() {
                     _campo = campo;
+                    _ora = null;
                     _pulisciErroriCampo();
                     _aggiornaSlotLiberi();
                   });
@@ -671,8 +654,8 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
         : privata
         ? 'Accesso consentito solo su invito diretto. '
               'I posti liberi non compaiono nella bacheca pubblica.'
-        : 'Visibile a tutti nella bacheca pubblica: chiunque puo\' '
-              'unirsi finche\' ci sono posti.';
+        : 'Visibile a tutti nella bacheca pubblica: chiunque può '
+              'unirsi finché ci sono posti.';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -714,43 +697,10 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
     );
   }
 
-  /// Numero di giorni proposti nella striscia della disponibilita'.
-  static const int _giorniProposti = 14;
-
-  /// Abbreviazioni dei giorni (lun = 1) e dei mesi per la striscia.
-  static const List<String> _nomiGiorni = [
-    'LUN',
-    'MAR',
-    'MER',
-    'GIO',
-    'VEN',
-    'SAB',
-    'DOM',
-  ];
-  static const List<String> _nomiMesi = [
-    'gen',
-    'feb',
-    'mar',
-    'apr',
-    'mag',
-    'giu',
-    'lug',
-    'ago',
-    'set',
-    'ott',
-    'nov',
-    'dic',
-  ];
-
-  /// Mostra la disponibilita' del campo scelto come un calendario: una
-  /// striscia di giorni da scorrere e, sotto, gli orari liberi del giorno
-  /// raggruppati in mattina, pomeriggio e sera. Toccando un giorno o un orario
-  /// si imposta la data di inizio; per un giorno piu' lontano resta il
-  /// selettore "GIORNO". Gli orari occupati o fuori dagli orari del campo non
-  /// compaiono; la verifica definitiva resta quella di "Crea partita"
-  /// (UC_PAR_1 passo 2).
+  /// Mostra gli orari liberi del campo e del giorno selezionati; toccare uno
+  /// slot imposta l'ora. Il Control verifica nuovamente lo slot all'invio.
   Widget _orariLiberi(TextTheme testo) {
-    final DateTime giorno = _giornoDisponibilita;
+    final DateTime giorno = _giorno!;
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: Column(
@@ -758,8 +708,7 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _etichetta('DISPONIBILITÀ DEL CAMPO', testo),
-          _stricciaGiorni(),
-          const SizedBox(height: 12),
+          const SizedBox(height: 4),
           _etichetta(
             'ORARI LIBERI · ${_formattaGiorno(giorno).toUpperCase()}',
             testo,
@@ -830,94 +779,6 @@ class _FormCreazionePartitaState extends State<FormCreazionePartita> {
             },
           ),
         ],
-      ),
-    );
-  }
-
-  /// Striscia orizzontale dei prossimi giorni, in stile calendario: ogni
-  /// giorno e' una cella con giorno della settimana, numero e mese.
-  Widget _stricciaGiorni() {
-    final DateTime adesso = DateTime.now();
-    final DateTime oggi = DateTime(adesso.year, adesso.month, adesso.day);
-    return SizedBox(
-      height: 76,
-      child: ListView.separated(
-        key: const Key('form_creazione_partita_striscia_giorni'),
-        scrollDirection: Axis.horizontal,
-        itemCount: _giorniProposti,
-        separatorBuilder: (BuildContext _, int indice) =>
-            const SizedBox(width: 8),
-        itemBuilder: (BuildContext context, int indice) {
-          // `DateTime(y, m, d + n)` salta correttamente i cambi di mese e
-          // dell'ora legale, a differenza di `add(Duration(days: n))`.
-          final DateTime giorno = DateTime(
-            oggi.year,
-            oggi.month,
-            oggi.day + indice,
-          );
-          final bool scelto =
-              _giorno != null &&
-              _giorno!.year == giorno.year &&
-              _giorno!.month == giorno.month &&
-              _giorno!.day == giorno.day;
-          final Color testoCella = scelto ? Colors.black : ColoriKickly.testo;
-          return Material(
-            color: scelto ? ColoriKickly.accento : ColoriKickly.card,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(
-                color: scelto
-                    ? ColoriKickly.accento
-                    : indice == 0
-                    ? ColoriKickly.accento.withValues(alpha: 0.6)
-                    : ColoriKickly.bordo,
-              ),
-            ),
-            child: InkWell(
-              key: Key(
-                'form_creazione_partita_giorno_'
-                '${giorno.year}-${giorno.month}-${giorno.day}',
-              ),
-              borderRadius: BorderRadius.circular(12),
-              onTap: _caricamento
-                  ? null
-                  : () => setState(() {
-                      _giorno = giorno;
-                      _pulisciErroriCampo();
-                      _aggiornaSlotLiberi();
-                    }),
-              child: SizedBox(
-                width: 56,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      indice == 0 ? 'OGGI' : _nomiGiorni[giorno.weekday - 1],
-                      style: TextStyle(
-                        color: testoCella,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.6,
-                      ),
-                    ),
-                    Text(
-                      '${giorno.day}',
-                      style: TextStyle(
-                        color: testoCella,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      _nomiMesi[giorno.month - 1],
-                      style: TextStyle(color: testoCella, fontSize: 11),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
       ),
     );
   }

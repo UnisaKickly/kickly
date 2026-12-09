@@ -445,6 +445,7 @@ Per ogni test case del Test Plan (sez. 11) si riportano gli stessi Test case ID 
 | Test case ID | `TC_3.1_1` |
 | Test frame | `DT2` |
 | Pre-condizione | L’utente è autenticato come Giocatore, si trova nella schermata di creazione partita (FormCreazionePartita), ha connessione attiva e il Campo Milone Sarno ha lo slot orario libero. |
+| Nota di eseguibilità GUI | Non riproducibile dalla GUI aggiornata: `ORARI LIBERI` mostra solo slot futuri e liberi, quindi per una data passata non è possibile selezionare un orario. L’oracolo resta verificato a livello di dominio da `GestionePartitaControl`. |
 | Flusso di eventi | L'utente ha inserito i seguenti input:<br>• Data e ora: 10/11/2026 19:00 (data passata rispetto alla data corrente)<br>• Campo: Campo Milone Sarno<br>• Tipologia: 5vs5<br>• Numero partecipanti: 10<br>• Privacy: Pubblica<br>Azione dell’utente:<br>L’utente compila i campi e preme il pulsante per procedere alla creazione della partita. |
 | Oracolo | Errato: data o ora della partita non valida. Il sistema blocca la creazione della partita, non prenota alcuno slot e mostra un messaggio di errore invitando a selezionare una data e un orario futuri validi. |
 
@@ -461,7 +462,8 @@ Per ogni test case del Test Plan (sez. 11) si riportano gli stessi Test case ID 
 | Test case ID | `TC_3.1_3` |
 | Test frame | `DT1, SC2` |
 | Pre-condizione | L’utente è autenticato come Giocatore, si trova nella schermata di creazione partita (FormCreazionePartita) e ha connessione attiva. |
-| Flusso di eventi | L'utente ha inserito i seguenti input:<br>• Data e ora: 15/12/2026 20:00<br>• Campo: Nessuno (struttura sportiva non selezionata)<br>• Tipologia: 5vs5<br>• Numero partecipanti: 10<br>• Privacy: Pubblica<br>Azione dell’utente:<br>L’utente compila tutti i campi tranne la struttura sportiva e preme il pulsante per procedere alla creazione della partita. |
+| Nota di eseguibilità GUI | Selezionare `GIORNO` senza scegliere un campo; senza campo non viene mostrato `ORARI LIBERI`. Premendo «Crea partita» il form mostra direttamente «Seleziona un campo.». |
+| Flusso di eventi | L'utente ha inserito i seguenti input:<br>• Giorno: 15/12/2026<br>• Orario: non selezionabile senza un campo<br>• Campo: Nessuno (struttura sportiva non selezionata)<br>• Tipologia: 5vs5<br>• Numero partecipanti: 10<br>• Privacy: Pubblica<br>Azione dell’utente:<br>L’utente seleziona il giorno, lascia il campo non selezionato e preme il pulsante per procedere alla creazione della partita. |
 | Oracolo | Errato: struttura sportiva non selezionata. Il sistema non crea la partita e mostra un messaggio di errore richiedendo la selezione di un campo valido. |
 
 | Campo | Contenuto |
@@ -485,6 +487,7 @@ Per ogni test case del Test Plan (sez. 11) si riportano gli stessi Test case ID 
 | Test case ID | `TC_3.1_6` |
 | Test frame | `DT1, SC1, TP1, NP1, PR1, DC2` |
 | Pre-condizione | L’utente è autenticato come Giocatore, si trova nella schermata di creazione partita (FormCreazionePartita), ha connessione attiva e lo slot delle 20:00 del 15/12/2026 presso il Campo Milone Sarno risulta già prenotato nel calendario della struttura. |
+| Nota di eseguibilità GUI | Non riproducibile dalla GUI aggiornata: `ORARI LIBERI` mostra solo slot liberi e non permette di selezionare quello già prenotato. L’oracolo resta verificato a livello di dominio da `GestionePartitaControl`. |
 | Flusso di eventi | L'utente ha inserito i seguenti input:<br>• Data e ora: 15/12/2026 20:00<br>• Campo: Campo Milone Sarno<br>• Tipologia: 5vs5<br>• Numero partecipanti: 10<br>• Privacy: Pubblica<br>Azione dell’utente:<br>L’utente inserisce tutti i parametri e avvia la verifica/creazione della partita. |
 | Oracolo | Errato: slot orario non disponibile presso il campo selezionato. Il sistema non crea la partita, avvisa l’utente che la fascia oraria è occupata e suggerisce orari o strutture alternative. |
 

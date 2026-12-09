@@ -281,6 +281,18 @@ abstract final class TemaKickly {
               ? Colors.black
               : ColoriKickly.testo,
         ),
+        // AM/PM (solo se il dispositivo forza le 12 ore): scelta in lime
+        // come il resto, invece del colore di default di Material.
+        dayPeriodColor: WidgetStateColor.resolveWith(
+          (Set<WidgetState> stati) => stati.contains(WidgetState.selected)
+              ? ColoriKickly.accento
+              : ColoriKickly.campo,
+        ),
+        dayPeriodTextColor: WidgetStateColor.resolveWith(
+          (Set<WidgetState> stati) => stati.contains(WidgetState.selected)
+              ? Colors.black
+              : ColoriKickly.testo,
+        ),
         dialBackgroundColor: ColoriKickly.campo,
         dialHandColor: ColoriKickly.accento,
         dayPeriodBorderSide: const BorderSide(color: ColoriKickly.bordo),
